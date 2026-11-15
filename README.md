@@ -30,14 +30,23 @@ Caddy uses the existing Tailscale HTTPS certificate.
 
 The existing `ICLOUD_DRIVE_DIR` (default `/home/ejangi/iCloud Drive`) is
 mounted at `/mnt/icloud` as local external storage named **iCloud Drive**.
-It is separate from Nextcloud's internal `nextcloud_data` volume. Never remove
+It is separate from Nextcloud's internal storage at `/mnt/storage/nextcloud`
+(`NEXTCLOUD_STORAGE_DIR` in `.env`), bind-mounted at `/var/www/html` in both
+Nextcloud containers. This directory is on the Kingston NVMe mounted at
+`/mnt/storage`; ensure that filesystem is mounted before starting Nextcloud.
+Never remove
 that host directory when retiring containers. SFTPGo and Samba are retired;
 their old database tables remain available for recovery.
 
 Nextcloud uses `oc_` tables in the existing Postgres database, covered by the
-existing nightly dump. Also back up the `nextcloud_data` volume (configuration,
+existing nightly dump. Also back up `/mnt/storage/nextcloud` (configuration,
 apps and internal files) and the external iCloud Drive directory; the database
 dump alone cannot restore files. The cron service runs background jobs.
+
+The previous `n8n_nextcloud_data` Docker volume is retained as a migration-time
+rollback copy, not an ongoing backup. It contains maintenance mode enabled.
+Rolling back after new writes also requires restoring matching database state
+and files; do not simply switch to the stale volume.
 
 The custom image maps www-data to host UID/GID 1000, preserving existing file
 ownership. Rebuild both Nextcloud services together on upgrades. External file

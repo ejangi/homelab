@@ -40,6 +40,21 @@ The operator is in the `Australia/Brisbane` time zone. When Matrix messages
 include a date or time, format it in `Australia/Brisbane` unless the task
 specifies another time zone.
 
+## Router log triage
+
+When reviewing Orbi logs, correlate `excessive missing ACKs` events for the same
+client chronologically across both RBR20 and RBS20, including associations,
+completed WPA handshakes, interface changes, and disconnections around the event.
+Use device timestamps in Australia/Brisbane and distinguish repeated log entries
+from distinct disconnects. See [Orbi syslog receiver](docs/orbi-syslog.md) for log access.
+
+The operator's iPhone 16 Pro Max uses MAC `d2:86:ea:9b:8e:fe` and frequently moves
+between rooms. A successful connection/handshake on another AP followed by the
+old AP's missing-ACK cleanup is consistent with normal roaming; classify these
+events as routine with no follow-up needed. Highlight missing-ACK events when
+the combined timeline does not show successful roaming or shows failed recovery.
+If logs are incomplete, report the uncertainty rather than assuming roaming.
+
 ## Matrix notifications
 
 When changing the Matrix Service or the Matrix Sender Workflow, read

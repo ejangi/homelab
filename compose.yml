@@ -316,7 +316,11 @@ services:
       OVERWRITECLIURL: https://${N8N_HOST}/cloud
       TZ: Australia/Brisbane
     volumes:
-      - nextcloud_data:/var/www/html
+      - type: bind
+        source: ${NEXTCLOUD_STORAGE_DIR:-/mnt/storage/nextcloud}
+        target: /var/www/html
+        bind:
+          create_host_path: false
       - type: bind
         source: ${ICLOUD_DRIVE_DIR:-/home/ejangi/iCloud Drive}
         target: /mnt/icloud
@@ -332,7 +336,11 @@ services:
     restart: unless-stopped
     entrypoint: /cron.sh
     volumes:
-      - nextcloud_data:/var/www/html
+      - type: bind
+        source: ${NEXTCLOUD_STORAGE_DIR:-/mnt/storage/nextcloud}
+        target: /var/www/html
+        bind:
+          create_host_path: false
       - type: bind
         source: ${ICLOUD_DRIVE_DIR:-/home/ejangi/iCloud Drive}
         target: /mnt/icloud

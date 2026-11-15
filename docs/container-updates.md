@@ -33,3 +33,16 @@ Browserless 2.58.1 and SFTPGo 2.7.6. n8n readiness, Grafana database health,
 Loki readiness, Matrix and GNOME health checks passed. Samba's SMB3 share
 listing succeeded. Daily PostgreSQL and Matrix backup jobs produced backups.
 Post-update n8n workflow and credential counts remain 16 and 1.
+
+## Nextcloud 35.0.3 — 2026-11-14
+
+Upgraded server and cron images from 35.0.2 to 35.0.3, pinning the custom
+Dockerfile to `nextcloud:35.0.3-apache`. The automatic upgrade completed and
+code integrity passed. Both `occ status` and the HTTPS `/cloud/status.php`
+report 35.0.3, maintenance disabled, and no database upgrade pending.
+
+Recovery files: `backups/n8n_backup_20261114_064157.dump` and
+`backups/pre-nextcloud-35.0.3/nextcloud-data.tar.gz` (archive verified).
+The upgrade reports an unexpected index
+`uniq_734621b62ae63fdb4185a14495a838f` on `oc_sharing_share_recipients`;
+confirmed with `occ db:schema:check -v`, left intact pending investigation.
