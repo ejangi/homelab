@@ -297,6 +297,89 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Explicitly started, restartable one-way photo archive. Private files and
+  # manifests stay outside git and outside Nextcloud until the import step.
+  icloud-photos-download:
+    profiles: ["photo-import"]
+    build: ./src/icloud-photos-download
+    user: "1000:1000"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment:
+      RCLONE_CONFIG: /config/rclone/rclone.conf
+      ICLOUD_PHOTOS_REMOTE: ${ICLOUD_PHOTOS_REMOTE:-iclouddrive:}
+      ICLOUD_IMPORT_ENABLED: "true"
+      TZ: Australia/Brisbane
+    volumes:
+      - type: bind
+        source: ${ICLOUD_PHOTOS_ARCHIVE_DIR:-/mnt/storage/icloud-photos-download}
+        target: /archive
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RCLONE_CONFIG_DIR:-/home/ejangi/.config/rclone}
+        target: /config/rclone
+        bind:
+          create_host_path: false
+      - ./scripts/icloud-photos-download.py:/worker/icloud-photos-download.py:ro
+    mem_limit: 2g
+    cpus: 2
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [n8n_backend]
+
+  icloud-photos-import:
+    profiles: ["photo-import"]
+    build: ./src/nextcloud
+    user: "1000:1000"
+    init: true
+    entrypoint: ["php", "/worker/import-icloud-photos.php"]
+    # The shared image defaults to Apache's SIGWINCH, which PHP ignores.
+    stop_signal: SIGTERM
+    restart: unless-stopped
+    stop_grace_period: 3m
+    environment:
+      ICLOUD_IMPORT_USER: ${ICLOUD_IMPORT_USER:-ejangi}
+      TZ: Australia/Brisbane
+    volumes:
+      - type: bind
+        source: ${NEXTCLOUD_STORAGE_DIR:-/mnt/storage/nextcloud}
+        target: /var/www/html
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ICLOUD_PHOTOS_ARCHIVE_DIR:-/mnt/storage/icloud-photos-download}
+        target: /archive
+        bind:
+          create_host_path: false
+      - ./scripts/import-icloud-photos.php:/worker/import-icloud-photos.php:ro
+    depends_on:
+      nextcloud:
+        condition: service_started
+    mem_limit: 2g
+    cpus: 2
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [n8n_backend]
+
+  # Ephemeral distributed cache for Nextcloud and Memories. No host port or
+  # persistence: photos, indexes and face data remain in files/Postgres.
+  nextcloud-redis:
+    image: redis:8.2-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [n8n_backend]
+
   nextcloud:
     build: ./src/nextcloud
     restart: unless-stopped
@@ -328,6 +411,8 @@ services:
           create_host_path: false
     depends_on:
       postgres:
+        condition: service_healthy
+      nextcloud-redis:
         condition: service_healthy
     networks: [n8n_backend]
 

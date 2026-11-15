@@ -53,6 +53,18 @@ ownership. Rebuild both Nextcloud services together on upgrades. External file
 changes are checked on access; a full rescan can be run when needed with
 `docker compose exec -u www-data nextcloud php occ files:scan --all`.
 
+The private [Photo Variants prototype](docs/nextcloud-photo-variants.md) prefers
+verified edited renditions in web Photos and scoped iOS Media search responses
+while preserving originals. The iPhone's shared Files/Media cache has a documented limitation.
+
+[Memories and Recognize](docs/nextcloud-photo-apps.md) provide an alternative
+photo timeline and local people recognition. That document covers the shared
+cache, media tools, CPU settings, installation and current variant-filter limits.
+
+The [resumable iCloud Photos download and import](docs/icloud-photos-download.md)
+uses the `photo-import` Compose profile and preserves original capture dates.
+Use `bash scripts/icloud-photos-download.sh status` to check progress.
+
 ## AdGuard DNS query logs
 
 The **AdGuard DNS query log archive** workflow collects router query logs every

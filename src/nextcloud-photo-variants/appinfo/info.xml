@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+  <id>photo_variants</id>
+  <name>Photo Variants</name>
+  <summary>Prefer edited renditions in Nextcloud Photos</summary>
+  <description>Prototype. Explicitly verified image pairs prefer the edited rendition in web Photos and opted-in native iOS Media search responses. Originals remain accessible in Files. The native client's shared Files/Media cache may still retain originals.</description>
+  <version>0.2.3</version>
+  <licence>agpl</licence>
+  <author>Photo Variants contributors</author>
+  <namespace>PhotoVariants</namespace>
+  <category>multimedia</category>
+  <dependencies><nextcloud min-version="35" max-version="35"/><php min-version="8.3"/></dependencies>
+  <commands>
+    <command>OCA\PhotoVariants\Command\ScanCommand</command>
+    <command>OCA\PhotoVariants\Command\PairCommand</command>
+  </commands>
+</info>

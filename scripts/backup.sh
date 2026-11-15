@@ -4,7 +4,7 @@
 set -eu
 
 # Every backup service supplies a distinct label. n8n retains its existing
-# environment names; Immich uses the BACKUP_* values supplied by its service.
+# environment names; other services can supply the BACKUP_* values.
 BACKUP_LABEL="${BACKUP_LABEL:-n8n}"
 BACKUP_DATABASE="${BACKUP_DATABASE:-${PGDATABASE:-}}"
 BACKUP_USER="${BACKUP_USER:-${PGUSER:-}}"

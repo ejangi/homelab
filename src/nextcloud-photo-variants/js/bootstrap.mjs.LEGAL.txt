@@ -1,0 +1,19 @@
+Bundled license information:
+
+@nextcloud/event-bus/dist/index.mjs:
+  /*!
+   * SPDX-FileCopyrightText: 2019 Nextcloud GmbH and Nextcloud contributors
+   * SPDX-License-Identifier: GPL-3.0-or-later
+   */
+
+@nextcloud/router/dist/index.mjs:
+  /*!
+   * SPDX-FileCopyrightText: 2025 Nextcloud GmbH and Nextcloud contributors
+   * SPDX-License-Identifier: GPL-3.0-or-later
+   */
+
+@nextcloud/auth/dist/index.mjs:
+  /*!
+   * SPDX-FileCopyrightText: 2024 Nextcloud GmbH and Nextcloud contributors
+   * SPDX-License-Identifier: GPL-3.0-or-later
+   */
