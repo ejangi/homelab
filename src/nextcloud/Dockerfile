@@ -5,3 +5,6 @@ RUN groupmod -g 1000 www-data && usermod -u 1000 -g 1000 www-data
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libimage-exiftool-perl libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+
+# Separate low-priority, CPU-bounded entry point for on-demand video playback.
+COPY --chmod=755 transcode-ffmpeg.sh /usr/local/bin/memories-ffmpeg

@@ -434,6 +434,25 @@ services:
     depends_on: [nextcloud]
     networks: [n8n_backend]
 
+  # Bounded variant detection without resuming Recognize or global cron.
+  nextcloud-variants:
+    build: ./src/nextcloud
+    restart: unless-stopped
+    user: "1000:1000"
+    entrypoint: ["/bin/sh", "/var/www/html/custom_apps/photo_variants/scripts/worker.sh"]
+    environment:
+      PHOTO_VARIANTS_USER: ${ICLOUD_IMPORT_USER:-ejangi}
+    cpus: 2
+    mem_limit: 1g
+    volumes:
+      - type: bind
+        source: ${NEXTCLOUD_STORAGE_DIR:-/mnt/storage/nextcloud}
+        target: /var/www/html
+        bind:
+          create_host_path: false
+    depends_on: [nextcloud]
+    networks: [n8n_backend]
+
 # Volume & Network Definition
 volumes:
   nextcloud_data:

@@ -99,3 +99,5 @@ See [Orbi syslog receiver](docs/orbi-syslog.md) for the LAN TCP endpoint,
 UFW rules, retention, router verification commands, and Grafana search at `/logs/`.
 
 THE ICONIC adidas crossbody and messenger alerts: [setup and behavior](docs/iconic-adidas-bags.md).
+
+- [OpenAI meeting news alerts](docs/openai-meeting-news.md) monitor the official OpenAI News feed for meeting, recording and transcription updates.

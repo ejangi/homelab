@@ -1,0 +1,32 @@
+.pv-original-controls {
+    position: fixed;
+    z-index: 100002;
+    pointer-events: auto;
+    inset-inline-start: 24px;
+    bottom: 24px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-width: min(70vw, 700px);
+}
+.pv-original-controls a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 16px;
+    border: 1px solid #aaa;
+    border-radius: 22px;
+    background: #222;
+    color: #fff;
+    text-decoration: none;
+    font-size: 14px;
+}
+.pv-original-controls a:hover,
+.pv-original-controls a:focus-visible {
+    background: #444;
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+@media (max-width: 700px) {
+    .pv-original-controls { inset-inline-start: 12px; bottom: calc(80px + env(safe-area-inset-bottom)); max-width: 90vw; }
+}

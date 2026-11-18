@@ -22,9 +22,11 @@ occ config:system:set memories.index.path --value=/Photos --type=string
 # Use Memories' matching ExifTool release with the image's Perl interpreter.
 occ config:system:delete memories.exiftool
 occ config:system:set memories.exiftool_no_local --value=true --type=boolean
-occ config:system:set memories.vod.ffmpeg --value=/usr/bin/ffmpeg
+occ config:system:set memories.vod.ffmpeg --value=/usr/local/bin/memories-ffmpeg
 occ config:system:set memories.vod.ffprobe --value=/usr/bin/ffprobe
 docker compose up -d --no-deps nextcloud nextcloud-cron
+# FFmpeg alone does not enable Nextcloud's video thumbnail provider.
+bash "$root/scripts/enable-nextcloud-video-previews.sh"
 occ app:enable recognize
 occ app:enable memories
 
@@ -43,4 +45,5 @@ $settings->setSetting('nice_value', '15');
 $settings->setSetting('faces.enabled', 'true');
 echo 'Face recognition configured for CPU processing at low priority.', PHP_EOL;
 PHP
+bash "$root/scripts/configure-nextcloud-photo-features.sh"
 occ status

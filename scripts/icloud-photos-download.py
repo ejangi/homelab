@@ -159,6 +159,35 @@ def counts(plan, verify_dates=False):
                 size += entry['size']
     return done, size
 
+def download_date_variant(group, entry, destination):
+    # Copy from the album listing: treating an encoded filename as a remote
+    # root can turn the fullwidth slash in a CloudKit ID into a directory.
+    key = hashlib.sha256((group['source'] + '/' + entry['source_path']).encode()).hexdigest()
+    cache = STATE / 'variant-resources' / key
+    cache.mkdir(parents=True, exist_ok=True)
+    source = cache / entry['source_path']
+    if not source.exists():
+        files = cache / 'source.files'
+        files.write_text(entry['source_path'] + '\n')
+        run(['copy', group['source'], str(cache), '--files-from-raw', str(files), '--immutable'])
+    if source.stat().st_size != entry['size']:
+        raise RuntimeError('Date variant source size verification failed')
+    target = destination / entry['path']
+    with source.open('rb') as stream:
+        expected = hashlib.file_digest(stream, 'sha256').hexdigest()
+    if target.exists():
+        with target.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+                raise RuntimeError('Existing date variant differs; refusing to overwrite it')
+    else:
+        temp = target.with_name(target.name + '.variant.partial')
+        shutil.copyfile(source, temp)
+        capture = dt.datetime.fromisoformat(entry['capture_time']).timestamp()
+        os.utime(temp, (capture, capture))
+        temp.replace(target)
+    capture = dt.datetime.fromisoformat(entry['capture_time']).timestamp()
+    os.utime(target, (capture, capture))
+
 def main():
     os.umask(0o077)
     STATE.mkdir(parents=True, exist_ok=True)
@@ -193,13 +222,7 @@ def main():
         for entry in group['entries']:
             if not entry['date_variant']:
                 continue
-            target = destination / entry['path']
-            if not target.exists():
-                run(['copyto', group['source'] + '/' + entry['source_path'], str(target), '--immutable'])
-            if target.stat().st_size != entry['size']:
-                raise RuntimeError('Date variant size verification failed')
-            capture = dt.datetime.fromisoformat(entry['capture_time']).timestamp()
-            os.utime(target, (capture, capture))
+            download_date_variant(group, entry, destination)
     done, size = counts(plan, verify_dates=True)
     if done != plan['files'] or size != plan['bytes']:
         raise RuntimeError('Final size/count verification failed')

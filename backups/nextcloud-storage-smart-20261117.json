@@ -1,0 +1,121 @@
+{
+  "json_format_version": [
+    1,
+    0
+  ],
+  "smartctl": {
+    "version": [
+      7,
+      4
+    ],
+    "pre_release": false,
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-7.2.12+deb13-amd64",
+    "build_info": "(local build)",
+    "argv": [
+      "smartctl",
+      "--all",
+      "--json",
+      "/dev/nvme0n1"
+    ],
+    "messages": [
+      {
+        "string": "Read Self-test Log failed: Invalid Field in Command (0x002)",
+        "severity": "error"
+      }
+    ],
+    "exit_status": 4
+  },
+  "local_time": {
+    "time_t": 1794863948,
+    "asctime": "Tue Nov 17 07:19:08 2026 AEST"
+  },
+  "device": {
+    "name": "/dev/nvme0n1",
+    "info_name": "/dev/nvme0n1",
+    "type": "nvme",
+    "protocol": "NVMe"
+  },
+  "model_name": "KINGSTON SNV2S2000G",
+  "serial_number": "50026B778519EF54",
+  "firmware_version": "SBK00105",
+  "nvme_pci_vendor": {
+    "id": 9798,
+    "subsystem_id": 9798
+  },
+  "nvme_ieee_oui_identifier": 9911,
+  "nvme_controller_id": 1,
+  "nvme_version": {
+    "string": "1.4",
+    "value": 66560
+  },
+  "nvme_number_of_namespaces": 1,
+  "nvme_namespaces": [
+    {
+      "id": 1,
+      "size": {
+        "blocks": 3907029168,
+        "bytes": 2000398934016
+      },
+      "capacity": {
+        "blocks": 3907029168,
+        "bytes": 2000398934016
+      },
+      "utilization": {
+        "blocks": 3907029168,
+        "bytes": 2000398934016
+      },
+      "formatted_lba_size": 512,
+      "eui64": {
+        "oui": 9911,
+        "ext_id": 516765447493
+      }
+    }
+  ],
+  "user_capacity": {
+    "blocks": 3907029168,
+    "bytes": 2000398934016
+  },
+  "logical_block_size": 512,
+  "smart_support": {
+    "available": true,
+    "enabled": true
+  },
+  "smart_status": {
+    "passed": true,
+    "nvme": {
+      "value": 0
+    }
+  },
+  "nvme_smart_health_information_log": {
+    "critical_warning": 0,
+    "temperature": 40,
+    "available_spare": 100,
+    "available_spare_threshold": 10,
+    "percentage_used": 1,
+    "data_units_read": 88690671,
+    "data_units_written": 40354758,
+    "host_reads": 395739445,
+    "host_writes": 197009351,
+    "controller_busy_time": 16458,
+    "power_cycles": 790,
+    "power_on_hours": 18393,
+    "unsafe_shutdowns": 22,
+    "media_errors": 0,
+    "num_err_log_entries": 0,
+    "warning_temp_time": 0,
+    "critical_comp_time": 0
+  },
+  "temperature": {
+    "current": 40
+  },
+  "power_cycle_count": 790,
+  "power_on_time": {
+    "hours": 18393
+  },
+  "nvme_error_information_log": {
+    "size": 64,
+    "read": 16,
+    "unread": 0
+  }
+}

@@ -113,7 +113,12 @@ Five paths represent the same underlying bytes with different iCloud capture
 dates (eleven dated entries). These are retained as separate files with an
 `-icloud-date-...` suffix, with every source date and identity in the manifest.
 The source object bytes are the same; each local variant receives its own
-recorded timestamp. This accounts for six additional files beyond the
+recorded timestamp. These resources are downloaded through an album-root
+`copy --files-from-raw` into a private resource cache, then copied atomically
+to the dated filenames. Direct `copyto` can misinterpret the encoded slash in
+a CloudKit identifier as a directory and was responsible for the initial
+last-ten-files retry loop. Separate local copies keep each variant's timestamp
+independent; hard links would share the timestamp. This accounts for six additional files beyond the
 30,301 unique main-library paths, plus one hidden file.
 
 This import preserves original and edited files as separate resources. It
@@ -139,3 +144,49 @@ SHA-256 hashes, and reuse of completed files after stopping and resuming.
 Sources: [rclone iCloud backend](https://rclone.org/iclouddrive/),
 [copy semantics](https://rclone.org/commands/rclone_copy/) and
 [temporary-file behaviour](https://rclone.org/docs/#inplace).
+
+## Download completion
+
+The snapshot download completed on 16 November 2026 at 12:13 Australia/Brisbane:
+30,308 files, 346,169,742,407 bytes. The worker verified the complete file count,
+sizes and capture timestamps. The encoded-filename regression test also passes.
+Use the status command for current Nextcloud import progress.
+
+## Observing iPhone auto-upload duplicates
+
+A read-only comparison tool is available for short auto-upload trials:
+
+```sh
+python3 scripts/observe-nextcloud-photo-uploads.py start
+# Enable iOS auto-upload briefly, then turn it off.
+python3 scripts/observe-nextcloud-photo-uploads.py report
+```
+
+The initial trial baseline was taken for `ejangi` on 17 November 2026 at
+07:34:40 Australia/Brisbane: 30,369 local home-storage files and 30,308 iCloud
+import receipts. Private baseline, receipt index and reports live on the
+system disk under `~/.local/state/nextcloud-photo-upload-test/` (directory 0700,
+files 0600). For another trial supply a fresh `--state` directory; `start`
+refuses to overwrite an existing baseline.
+
+The tool compares current file-cache metadata against that baseline, including
+updates to existing file IDs so overwrites are visible. It reads only new or
+changed files for SHA-256 and compares them with the imported resource hashes,
+regardless of filename or destination folder. Reports also identify repeated
+content within the test. An unmatched hash means different bytes, not necessarily
+a new capture: iOS may export an edit, transcode, or alter metadata. Such cases
+need follow-up source/metadata comparison before deciding how to deduplicate.
+
+Existing Docker access logs provide aggregate native iOS PUT/MOVE/MKCOL/DELETE
+counts and HTTP statuses for Files and upload-chunk routes. The observer does
+not persist raw logs, query strings, request headers, cookies or photo contents.
+File names, paths and comparison hashes appear only in the private reports.
+It covers finalized home-storage files; unfinished chunks and the phone's
+local upload queue are not completed photos. Temporary upload bytes are not
+included in the finalized file totals.
+
+This tool sets no quota, blocks no uploads, creates no destination folder,
+and deletes or deduplicates nothing. Stop auto-upload manually after the test
+and check any remaining queued transfers in the iOS app. The report can be
+run repeatedly; unchanged files reuse their recorded test hashes. The baseline
+is a diagnostic record, not a byte backup or a new backup policy.

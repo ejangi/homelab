@@ -90,7 +90,7 @@ class MobileMediaPlugin extends ServerPlugin {
             return;
         }
         try {
-            $this->index->synchronise($user->getUID(), $roots);
+            $this->index->ensureCurrent($user->getUID(), $roots);
         } catch (\Throwable $e) {
             // A failed refresh must leave the original search and its files visible.
             $this->logger->warning('Photo Variants mobile index refresh failed; leaving search unchanged', ['app' => 'photo_variants']);

@@ -19,6 +19,37 @@ class DownloadSafetyTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             worker['resolved_records'](records)
 
+    def test_date_variants_use_album_listing_and_keep_independent_dates(self):
+        function = worker['download_date_variant']
+        globals_ = function.__globals__
+        previous = {key: globals_[key] for key in ['STATE', 'run']}
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            destination = root / 'photos'
+            destination.mkdir()
+            name = 'photo_cloud／identifier.jpg'
+            calls = []
+            def copy(args):
+                self.assertEqual(args[:2], ['copy', 'remote:PrimarySync/All Photos'])
+                self.assertEqual(Path(args[4]).read_text(), name + '\n')
+                (Path(args[2]) / name).write_bytes(b'photo')
+                calls.append(args)
+            globals_['STATE'] = root / 'state'
+            globals_['run'] = copy
+            try:
+                group = {'source': 'remote:PrimarySync/All Photos'}
+                for year in [2020, 2021]:
+                    entry = {'source_path': name, 'path': f'variant-{year}.jpg',
+                             'size': 5, 'capture_time': f'{year}-01-01T00:00:00+00:00'}
+                    function(group, entry, destination)
+                self.assertEqual(len(calls), 1)
+                for year in [2020, 2021]:
+                    file = destination / f'variant-{year}.jpg'
+                    self.assertEqual(file.read_bytes(), b'photo')
+                    self.assertEqual(dt.datetime.fromtimestamp(file.stat().st_mtime, dt.timezone.utc).year, year)
+            finally:
+                globals_.update(previous)
+
     def test_resume_ignores_incomplete_files_and_verifies_capture_date(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)

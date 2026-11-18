@@ -1,0 +1,49 @@
+.pv-review-page, .pv-dialog {
+    color-scheme: dark;
+    --color-main-background: #111827;
+    --color-main-text: #f3f4f6;
+    --color-text-maxcontrast: #f3f4f6;
+    --color-text-maxcontrast-default: #f3f4f6;
+    --color-text-light: #cbd5e1;
+    --color-border: #475569;
+    --color-background-dark: #334155;
+    --color-background-hover: #475569;
+    --color-primary-element: #2563eb;
+    --color-primary-element-text: #fff;
+    --color-primary-element-light: #1e3a5f;
+    background: var(--color-main-background);
+    color: var(--color-main-text);
+}
+.pv-review-page { padding: 24px; width: 100%; min-height: 100%; overflow: auto; }
+.pv-review-page a, .pv-dialog a { color: #93c5fd; }
+.pv-review-page button, .pv-dialog button, .pv-review-page select {
+    background: #334155; color: #f3f4f6; border: 1px solid #64748b;
+}
+.pv-review-page button:hover, .pv-dialog button:hover { background: #475569; }
+.pv-review-page button.primary { background: #2563eb; color: #fff; border-color: #60a5fa; }
+.pv-review-page button.primary:hover { background: #1d4ed8; }
+.pv-review-page button:disabled, .pv-dialog button:disabled { opacity: .6; }
+.pv-review-page :focus-visible, .pv-dialog :focus-visible { outline: 2px solid #93c5fd; outline-offset: 3px; }
+.pv-review-page h1 { font-size: 26px; font-weight: 700; margin-bottom: 12px; }
+.pv-review-page h2, .pv-dialog h2 { font-size: 20px; font-weight: 600; }
+.pv-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0; }
+.pv-suggestion { padding: 20px; margin: 24px 0; border: 1px solid var(--color-border); border-radius: 12px; background: #182232; }
+.pv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 20px; margin: 16px 0; }
+.pv-photo { min-width: 0; padding: 12px; border: 1px solid var(--color-border); border-radius: 10px; background: #1e293b; }
+.pv-photo h3 { font-weight: 600; overflow-wrap: anywhere; margin: 8px 0; }
+.pv-photo p { margin: 6px 0; }
+.pv-photo a { display: inline-block; text-decoration: underline; padding: 10px 0; }
+.pv-photo button { margin: 6px; }
+.pv-photo .pv-preview-button { width: 100%; height: 280px; margin: 0; padding: 0; border-radius: 6px; background: #161616; color: white; }
+.pv-preview-button img { width: 100%; height: 100%; object-fit: contain; }
+.pv-path { font-size: 12px; overflow-wrap: anywhere; opacity: .8; }
+.pv-badge { display: inline-block; padding: 4px 10px; border-radius: 12px; background: var(--color-primary-element-light); }
+.pv-preference { display: flex; align-items: center; gap: 8px; padding: 12px 0; }
+.pv-preference input[type=radio] { appearance: auto; width: 18px; height: 18px; }
+.pv-dialog { width: min(1100px, 96vw); max-height: 94dvh; margin: auto; padding: 24px; overflow: auto; border: 1px solid var(--color-border, #888); border-radius: 14px; background: var(--color-main-background, #fff); color: var(--color-main-text, #222); }
+.pv-dialog::backdrop { background: #000b; }
+.pv-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 16px; }
+.pv-large-image { display: block; width: 100%; max-height: 74dvh; object-fit: contain; background: #161616; }
+.pv-error { color: #fca5a5; padding: 12px; font-weight: 600; }
+.pv-original-controls button { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px; border: 1px solid #aaa; border-radius: 22px; background: #222; color: #fff; }
+@media(max-width: 600px) { .pv-review-page, .pv-dialog { padding: 12px; } .pv-suggestion { padding: 10px; } }

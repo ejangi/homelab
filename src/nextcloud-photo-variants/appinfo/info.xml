@@ -2,16 +2,22 @@
 <info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
   <id>photo_variants</id>
   <name>Photo Variants</name>
-  <summary>Prefer edited renditions in Nextcloud Photos</summary>
-  <description>Prototype. Explicitly verified image pairs prefer the edited rendition in web Photos and opted-in native iOS Media search responses. Originals remain accessible in Files. The native client's shared Files/Media cache may still retain originals.</description>
-  <version>0.2.3</version>
+  <summary>Review visual suggestions and browse preserved photo stacks</summary>
+  <description>Prototype. Verified source associations prefer edited renditions in web Photos, Memories 11.1, and opted-in native iOS Media search responses. Original downloads are available in web viewers and Files. The native client's shared Files/Media cache may still retain originals.</description>
+  <version>0.4.2</version>
   <licence>agpl</licence>
   <author>Photo Variants contributors</author>
   <namespace>PhotoVariants</namespace>
   <category>multimedia</category>
   <dependencies><nextcloud min-version="35" max-version="35"/><php min-version="8.3"/></dependencies>
   <commands>
+    <command>OCA\PhotoVariants\Command\RepairDatesCommand</command>
+    <command>OCA\PhotoVariants\Command\DetectCommand</command>
     <command>OCA\PhotoVariants\Command\ScanCommand</command>
     <command>OCA\PhotoVariants\Command\PairCommand</command>
+    <command>OCA\PhotoVariants\Command\BulkPairCommand</command>
+    <command>OCA\PhotoVariants\Command\ReconcileCommand</command>
   </commands>
+  <background-jobs><job>OCA\PhotoVariants\BackgroundJob\ReconcileVariants</job><job>OCA\PhotoVariants\BackgroundJob\DetectVariants</job></background-jobs>
+  <navigations><navigation><name>Photo variants</name><route>photo_variants.variant.page</route><order>25</order></navigation></navigations>
 </info>

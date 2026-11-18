@@ -15,7 +15,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 class PairCommand extends Command {
-    public function __construct(private IRootFolder $root, private IUserManager $users, private PairRepository $pairs) {
+    public function __construct(private IRootFolder $root, private IUserManager $users, private PairRepository $pairs, private \OCA\PhotoVariants\Service\SupersededIndex $index, private \OCA\PhotoVariants\Service\MobileScope $scope) {
         parent::__construct();
     }
 
@@ -39,7 +39,7 @@ class PairCommand extends Command {
         foreach (['original' => $original, 'edited' => $edited] as $kind => $file) {
             $expected = strtolower($input->getArgument($kind . '-sha256'));
             if (!$file instanceof File || !$file->isReadable() || $file->getSize() <= 0
-                || $file->getOwner()?->getUID() !== $userId || !str_starts_with($file->getMimetype(), 'image/')) {
+                || $file->getOwner()?->getUID() !== $userId || (!str_starts_with($file->getMimetype(), 'image/') && !str_starts_with($file->getMimetype(), 'video/'))) {
                 throw new \InvalidArgumentException('Both paths must be readable, nonempty images owned by this user');
             }
             if (!preg_match('/^[a-f0-9]{64}$/D', $expected) || !hash_equals($expected, $file->hash('sha256'))) {
@@ -50,7 +50,8 @@ class PairCommand extends Command {
             || !in_array($edited->getMimetype(), PairResolver::EDITED_MIMES, true)) {
             throw new \InvalidArgumentException('Expected distinct images in the same folder, with a Photos-compatible edited format');
         }
-        $this->pairs->save($userId, (int)$original->getId(), (int)$edited->getId());
+        $this->pairs->save($userId, (int)$original->getId(), (int)$edited->getId(), ['evidence' => 'reviewed-checksums', 'original_sha256' => strtolower($input->getArgument('original-sha256')), 'edited_sha256' => strtolower($input->getArgument('edited-sha256')), 'original_etag' => $original->getEtag(), 'edited_etag' => $edited->getEtag()]);
+        $this->index->synchronise($userId, $this->scope->forUser($userId), [(int)$original->getId()]);
         $output->writeln('Verified pair indexed. File checksums confirm the reviewed bytes, not visual identity.');
         return Command::SUCCESS;
     }

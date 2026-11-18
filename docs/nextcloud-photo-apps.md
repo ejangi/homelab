@@ -30,8 +30,8 @@ eligible images across supported mounts, not just the Memories timeline.
 Recognize supports `.noimage` / `.nomedia` exclusion files. None were added
 to the operator's documents or external iCloud Drive during installation.
 
-Only face recognition is enabled. Object, landmark, audio and video
-classification retain their disabled defaults. Models and the app's Node.js
+Face recognition and image object tagging are enabled. Landmark, audio and
+video classification retain their disabled defaults. Models and the app's Node.js
 runtime live in the shared persistent `custom_apps/recognize` directory, so
 the web and cron services see the same files. The native CPU TensorFlow backend
 was verified; WASM fallback and GPU mode are not enabled.
@@ -40,7 +40,31 @@ The initial-load CPU setting is **8**, with `nice` priority **15** and default
 single-classifier concurrency. This is an app setting rather than a container
 CPU quota. The RX 7900 XT is not passed into the containers. Recognize's
 documented GPU path uses NVIDIA/CUDA; AMD offload has not been configured.
-Memories video transcoding remains disabled by default.
+Memories video transcoding is enabled on demand with a separate low-priority
+FFmpeg wrapper; all its processes share four allowed logical CPUs. It does not
+use or reserve the Radeon GPU.
+
+## Video thumbnails
+
+Nextcloud's built-in `OC\Preview\Movie` provider is enabled, with
+`preview_ffmpeg_path=/usr/bin/ffmpeg` and
+`preview_ffprobe_path=/usr/bin/ffprobe`. Existing image/HEIC providers are
+preserved. FFmpeg was already installed, but the Movie provider was missing
+from the explicit provider list, which prevented video thumbnails.
+No additional app or GPU configuration is needed for these previews.
+
+```sh
+bash scripts/enable-nextcloud-video-previews.sh
+```
+
+The photo-app installer also applies this setting. Thumbnails are generated
+on demand and cached; reload the gallery after enabling the provider. Verified
+against imported MOV, MP4 and AVI videos, including a recent high-resolution
+MOV: all returned valid JPEG previews through Nextcloud's preview service.
+This enables still thumbnails; Memories' optional video playback transcoder
+remains separately configured.
+
+See [Nextcloud preview configuration](https://docs.nextcloud.com/server/stable/admin_manual/configuration_files/previews_configuration.html).
 
 ## Reinstall and operate
 
@@ -50,7 +74,8 @@ bash scripts/install-nextcloud-photo-apps.sh
 
 The script builds both existing Nextcloud images, starts the shared cache,
 installs missing apps without forcing incompatible releases, applies the
-above configuration, and enables face recognition. It downloads models if
+above configuration, enables face recognition and object tagging, installs
+Camera RAW Previews, and configures Places and software video transcoding. It downloads models if
 they are missing. Re-running restores this documented configuration; it does
 not upgrade existing app versions or import any iCloud Photos files.
 
@@ -83,11 +108,12 @@ Redis write/read, recent cron execution, media tools in both containers and
 re-running the installer were checked successfully. The admin account still
 uses Memories' first-use folder selection; `ejangi` already has `/Photos` set.
 
-The [Photo Variants prototype](nextcloud-photo-variants.md) still controls
-web Photos and scoped native iOS Media searches. **Memories has its own
-timeline/People APIs and currently displays both original and edited files.**
-The preference filter has not been integrated into Memories. No library
-import, file deletion, password change or GPU setup was performed here.
+The [Photo Variants app](nextcloud-photo-variants.md) controls web Photos,
+scoped native iOS Media searches, and authenticated Memories media queries.
+Version 0.3.0 prefers verified edits and exposes the preserved originals through
+web download controls. Memories' separate filename RAW stacking is disabled
+for ejangi so only verified RAW relationships are stacked. Recognize continues
+to index each physical file; this does not merge people identities across edits.
 
 To disable the apps, use `occ app:disable memories` and/or
 `occ app:disable recognize`. This preserves files and app data. Keep Redis
@@ -95,3 +121,208 @@ running while Nextcloud's cache/locking configuration points to it.
 
 Upstream: [Memories configuration](https://memories.gallery/config/) and
 [Recognize administration](https://docs.nextcloud.com/server/stable/admin_manual/ai/app_recognize.html).
+
+## People merge diagnosis (16 November 2026)
+
+The Photos 8.0.0 People merge UI performs individual Recognize DAV `MOVE`
+requests, with concurrency five. It is not a persistent background merge job.
+Its `FaceContent.handleMerge` passes a file-ID list to `moveFilesToFace`; that
+store action chooses one matching detection per file before entering its
+semaphore. If multiple detections from the source person share a photo, it can
+schedule the same detection twice while leaving another detection unprocessed.
+`Promise.all` rejects on the first error while already queued moves continue;
+this explains error toasts appearing alongside successful moves.
+
+Read-only investigation found 499 face-move requests covering 469 distinct
+detections. All 26 HTTP 404 responses referred to detections that also had a
+successful move. The database confirmed all 469 distinct requested detections
+in the destination cluster, with 30 still in the source. All 30 remaining
+faces share their photo with an already moved detection. The merge was partial;
+waiting for a background worker will not finish it. Photo files are unchanged:
+Recognize's `FaceRoot.moveInto` updates the detection's cluster membership.
+No additional merges or membership changes were made during this diagnosis.
+
+The requests ran from 19:32:59 to 19:34:16 Australia/Brisbane. After they ended,
+web/database container load was low and subsequent Recognize listing requests
+returned HTTP 207. A separate read-only measurement of People counts and cover
+metadata traversed 109 groups and 7,904 detections in 5.4 seconds. Recognize
+computes `nbItems` by enumerating each group's files, so the listing itself
+also has a noticeable cost; this measurement excludes browser thumbnail loads.
+
+Repair should move each distinct face-detection ID exactly once, await the
+complete batch, expose progress, and verify that the source is empty before
+removing it. Retrying the existing merge UI can repeat the same defect for
+photos with multiple detections. The remaining detections should be reviewed
+or moved using their actual detection IDs before declaring this merge complete.
+
+## Places, object tags, video playback and RAW previews
+
+Configured on 16 November 2026:
+
+- **Places:** imported the checksum-verified `geo-20260902` planet dataset
+  into the existing Postgres database using native geometry support. No PostGIS
+  extension or separate database service is needed. There are 704,928 boundary
+  geometries; the initial recalculation processed 16,163 GPS-bearing files.
+  A Brisbane coordinate lookup returned five enclosing administrative areas.
+- **Object tagging:** `imagenet.enabled=true` through Recognize's settings
+  service, which schedules a fresh image crawl. CPU remains eight threads,
+  nice 15, native TensorFlow, single classifier concurrency. Existing face
+  memberships are unaffected. New tags accumulate during background processing;
+  the model and tag-assignment pipeline were checked on real library images.
+- **Video:** Memories' internal go-vod is enabled for on-demand playback.
+  `memories.vod.ffmpeg=/usr/local/bin/memories-ffmpeg` uses the checked-in
+  `src/nextcloud/transcode-ffmpeg.sh` wrapper, installed in both existing images.
+  It runs at nice 15 and constrains all transcodes to the first four CPUs in
+  their allowed CPU list. Web PHP processes are not constrained. VA-API/NVENC
+  are disabled; the Radeon remains available to the desktop and games.
+  The file-reading bridge is limited to two workers (this is not a limit on
+  simultaneous video streams). Generated keyframe cache persists under
+  `data/.memories-video-cache`; disposable segments remain under `/tmp/go-vod`.
+- **Camera RAW Previews:** version 1.3.0 installed and enabled. Actual NEF and
+  CR2 files returned valid 256-pixel JPEG previews with unchanged SHA-256
+  checksums. The app first extracts embedded previews and includes its own
+  fallback renderer; no additional RAW decoder package was needed.
+
+`memories.vod.nc_url=http://localhost` is intentional: Caddy strips `/cloud`
+before forwarding to Apache. Inside the web container the API is at
+`/index.php/apps/memories/...`, while the public `/cloud/...` URL is unchanged.
+Using the external Tailscale URL for internal transcoder callbacks timed out.
+The transcoder listens only on `127.0.0.1:47788`, with normal Memories service
+credentials protecting file reads. A real recent iPhone video was successfully
+transcoded to a valid H.264/AAC MP4; transcoder health also passed.
+
+After building/recreating the existing Nextcloud images, these settings can be
+reapplied without re-downloading the Places dataset or resetting recognition:
+
+```sh
+bash scripts/configure-nextcloud-photo-features.sh
+```
+
+The main photo-app installer calls this helper. It preserves an existing
+Places dataset; use Memories' `memories:places-setup --recalculate` explicitly
+if existing files later need their location associations rebuilt. New uploads
+are handled by Memories indexing. No People merge repair has been applied.
+
+## Storage outage
+
+See [17 November storage incident](nextcloud-storage-incident-2026-11-17.md)
+for the NVMe/controller failure behind the Apache 403 outage and the stopped
+photo services.
+
+## Duplicate Finder and iPhone uploads
+
+Duplicate Finder **1.10.18** was installed on 17 November 2026. Its upload-event
+detection is enabled, with mounted/external files ignored so it does not pull
+the external iCloud Drive mount into this photo experiment. Both
+`/Photos/iCloud Photos` and `/.iCloud Photos Hidden` are protected Origin Folders
+for `ejangi`. `/Photos` itself remains unprotected so incoming copies can be
+reviewed separately. Origin protection is scoped to Duplicate Finder's deletion
+interface; it does not change Nextcloud Files permissions or backups.
+
+Reapply the configuration without changing photos:
+
+```sh
+bash scripts/configure-nextcloud-duplicate-finder.sh ejangi
+```
+
+The initial index is limited to the local Photos folder and runs at low CPU
+priority. Scanning records metadata and hashes; it does not alter photo bytes,
+capture dates, names, or variant associations:
+
+```sh
+docker compose exec -T -u www-data nextcloud nice -n 15 php occ \
+  duplicates:find-all --user=ejangi --path=Photos
+```
+
+The app uses file size to select SHA-256 candidates. Unique-size files can have
+no indexed hash; they are still recorded so a later same-size upload can trigger
+comparison. Detection is after upload and synchronous with file events, not an
+upload blocker. Cleanup is manual; no automatic deletion or quota was enabled.
+Files differing through edits, transcoding or metadata are not exact duplicates
+and remain unresolved. Photo Variants' existing original/edit associations are
+unchanged. A successful test therefore permits another observed short trial,
+not a claim that continuous uploads cannot fill the disk.
+
+Integration checks use random disposable files in a hidden temporary folder.
+They exercise renamed-copy detection without a manual scan, reject same-size
+different content, check protected deletion with both path forms and a node-ID
+lookup, and remove one synthetic duplicate while retaining its source. They
+clean up their fixtures through Nextcloud. Test-only trash/index entries may
+remain until normal cleanup; user photos are never deletion targets.
+
+```sh
+python3 scripts/test-nextcloud-duplicate-finder.py
+# After the initial scan, also compare with the private iPhone test report:
+python3 scripts/test-nextcloud-duplicate-finder.py \
+  --report ~/.local/state/nextcloud-photo-upload-test/report.json
+```
+
+See [iPhone upload observation](icloud-photos-download.md#observing-iphone-auto-upload-duplicates)
+for taking a fresh baseline before the next short trial. The paused global
+Nextcloud cron and completed iCloud import/download workers are not resumed by
+this setup. Live upload-event detection works without cron; periodic recovery
+scans and index/trash cleanup wait until cron is deliberately resumed.
+
+Installation verification: the scoped scan processed 30,411 files in about five
+minutes. Against the private iPhone trial report, all **56/56** exact uploaded
+copies were indexed with their imported counterparts marked protected in the
+review data; the remaining 43 uploads were checked without assuming uniqueness.
+Fresh-upload and same-size different-content fixtures passed; three protected
+deletion attempts were blocked and synthetic duplicate removal retained its
+source. A post-test observer comparison confirmed the original 99 uploads were
+unchanged, with no updates, renames or removals of baseline library files.
+
+The second trial baseline is in
+`~/.local/state/nextcloud-photo-upload-test-duplicatefinder/`. Read its results:
+
+```sh
+python3 scripts/observe-nextcloud-photo-uploads.py report \
+  --state ~/.local/state/nextcloud-photo-upload-test-duplicatefinder
+```
+
+Second trial result (17 November, around 18:43–18:46 Brisbane): 12 completed
+files / 34,321,814 bytes, all exact copies of imported files and all correctly
+indexed by Duplicate Finder. No existing baseline files changed or disappeared.
+There were also 66 HTTP 423 responses across 23 destination paths; 11 of those
+destinations later returned 201. Thirteen PUTs returned 400 with Nextcloud
+reporting expected nonzero lengths but zero bytes read/written. These are failed
+or overlapping upload attempts, not duplicate-rejection responses. No Duplicate
+Finder errors were recorded in this window. A subsequent cached read/hash and
+index-lookup check for the 12 completed files took 0.039 seconds; that is not a
+measurement of the earlier HTTP request latency and does not establish whether
+event-based detection contributed to lock duration. An observed on/off test of
+filesystem events would be needed to isolate that contribution. No locks were
+cleared and no detection settings were changed during this diagnosis.
+
+### Bulk cleanup of protected exact duplicates
+
+Run a read-only inventory first:
+
+```sh
+python3 scripts/cleanup-nextcloud-duplicates.py
+```
+
+Review the private JSONL report printed by the command, then execute cleanup:
+
+```sh
+python3 scripts/cleanup-nextcloud-duplicates.py --apply
+```
+
+The command snapshots unacknowledged content-hash groups before processing to
+avoid pagination changes during deletion. It requires an owned local protected
+copy, an owned local deletable unprotected copy, different current node IDs,
+equal current sizes, and freshly computed SHA-256 hashes matching the group.
+It uses Duplicate Finder's deletion service, preserving its origin-folder and
+last-copy checks. Groups with only protected copies are left unacknowledged.
+Shares, external storage, stale entries and failed checks are skipped. Errors
+produce exit status 2; successful deletions remain recorded even if later ones
+fail. Re-running inventories the remaining groups.
+
+Reports under `~/.local/state/nextcloud-duplicate-cleanup/` contain private paths,
+IDs, hashes, sizes, deletion intentions and completed deletions. The wrapper
+prevents overlapping invocations on this host. Dry runs never delete files;
+`--apply` inventories and verifies again rather than trusting an older report.
+Run while uploads and library moves are idle: this is a sequential cleanup,
+not an atomic transaction across both files and concurrent clients. No schedule
+is installed. Deleted items follow Nextcloud's normal deletion/trash behavior;
+reported bytes describe removed copies, not guaranteed immediate disk recovery.

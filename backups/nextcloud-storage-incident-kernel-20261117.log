@@ -1,0 +1,85 @@
+Nov 16 19:56:38 ejangi-nix kernel: nvme nvme1: I/O tag 5 (3005) opcode 0x2 (I/O Cmd) QID 1 timeout, aborting req_op:READ(0) size:4096
+Nov 16 19:56:38 ejangi-nix kernel: nvme nvme1: I/O tag 6 (f006) opcode 0x2 (I/O Cmd) QID 1 timeout, aborting req_op:READ(0) size:77824
+Nov 16 19:56:38 ejangi-nix kernel: nvme nvme1: I/O tag 7 (f007) opcode 0x2 (I/O Cmd) QID 1 timeout, aborting req_op:READ(0) size:4096
+Nov 16 19:56:38 ejangi-nix kernel: nvme nvme1: I/O tag 8 (b008) opcode 0x2 (I/O Cmd) QID 1 timeout, aborting req_op:READ(0) size:4096
+Nov 16 19:56:38 ejangi-nix kernel: nvme nvme1: I/O tag 9 (9009) opcode 0x2 (I/O Cmd) QID 1 timeout, aborting req_op:READ(0) size:36864
+Nov 16 19:57:00 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 19:57:00 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 19:57:00 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 19:57:00 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 19:57:00 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 20:23:22 ejangi-nix kernel: nvme nvme1: I/O tag 221 (a0dd) opcode 0x2 (I/O Cmd) QID 4 timeout, aborting req_op:READ(0) size:4096
+Nov 16 20:23:52 ejangi-nix kernel: nvme nvme1: I/O tag 221 (a0dd) opcode 0x2 (I/O Cmd) QID 4 timeout, reset controller
+Nov 16 20:24:27 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 20:24:27 ejangi-nix kernel: nvme nvme1: 8/0/0 default/read/poll queues
+Nov 16 21:20:54 ejangi-nix kernel: nvme nvme1: I/O tag 196 (a0c4) opcode 0x2 (I/O Cmd) QID 3 timeout, aborting req_op:READ(0) size:4096
+Nov 16 21:21:01 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 22:31:34 ejangi-nix kernel: nvme nvme1: I/O tag 205 (90cd) opcode 0x2 (I/O Cmd) QID 4 timeout, aborting req_op:READ(0) size:4096
+Nov 16 22:32:17 ejangi-nix kernel: nvme nvme1: I/O tag 15 (500f) opcode 0x2 (Admin Cmd) QID 0 timeout, reset controller
+Nov 16 22:32:29 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 22:32:29 ejangi-nix kernel: nvme nvme1: 8/0/0 default/read/poll queues
+Nov 16 23:35:56 ejangi-nix kernel: nvme nvme1: I/O tag 199 (90c7) opcode 0x2 (I/O Cmd) QID 3 timeout, aborting req_op:READ(0) size:4096
+Nov 16 23:36:29 ejangi-nix kernel: nvme nvme1: I/O tag 199 (a0c7) opcode 0x2 (I/O Cmd) QID 3 timeout, aborting req_op:READ(0) size:94208
+Nov 16 23:36:58 ejangi-nix kernel: nvme nvme1: I/O tag 17 (5011) opcode 0x8 (Admin Cmd) QID 0 timeout, reset controller
+Nov 16 23:37:37 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 23:37:37 ejangi-nix kernel: nvme nvme1: Abort status: 0x0
+Nov 16 23:37:37 ejangi-nix kernel: nvme nvme1: 8/0/0 default/read/poll queues
+Nov 17 04:06:51 ejangi-nix kernel: nvme nvme1: I/O tag 192 (70c0) opcode 0x2 (I/O Cmd) QID 4 timeout, aborting req_op:READ(0) size:4096
+Nov 17 04:06:54 ejangi-nix kernel: nvme nvme1: I/O tag 0 (0000) opcode 0x1 (I/O Cmd) QID 4 timeout, aborting req_op:WRITE(1) size:131072
+Nov 17 04:06:54 ejangi-nix kernel: nvme nvme1: I/O tag 1 (c001) opcode 0x1 (I/O Cmd) QID 4 timeout, aborting req_op:WRITE(1) size:131072
+Nov 17 04:06:54 ejangi-nix kernel: nvme nvme1: I/O tag 2 (a002) opcode 0x1 (I/O Cmd) QID 4 timeout, aborting req_op:WRITE(1) size:131072
+Nov 17 04:06:54 ejangi-nix kernel: nvme nvme1: I/O tag 3 (4003) opcode 0x1 (I/O Cmd) QID 4 timeout, aborting req_op:WRITE(1) size:131072
+Nov 17 04:07:21 ejangi-nix kernel: nvme nvme1: I/O tag 192 (70c0) opcode 0x2 (I/O Cmd) QID 4 timeout, reset controller
+Nov 17 04:08:21 ejangi-nix kernel: nvme nvme1: Abort status: 0x371
+Nov 17 04:08:21 ejangi-nix kernel: nvme nvme1: Abort status: 0x371
+Nov 17 04:08:21 ejangi-nix kernel: nvme nvme1: Abort status: 0x371
+Nov 17 04:08:21 ejangi-nix kernel: nvme nvme1: Abort status: 0x371
+Nov 17 04:08:21 ejangi-nix kernel: nvme nvme1: Abort status: 0x371
+Nov 17 04:08:22 ejangi-nix kernel: nvme nvme1: 8/0/0 default/read/poll queues
+Nov 17 04:08:36 ejangi-nix kernel: INFO: task jbd2/nvme1n1p1-:1595 blocked in I/O wait for more than 120 seconds.
+Nov 17 04:08:36 ejangi-nix kernel: task:jbd2/nvme1n1p1- state:D stack:0     pid:1595  tgid:1595  ppid:2      task_flags:0x240040 flags:0x00080000
+Nov 17 04:08:52 ejangi-nix kernel: nvme nvme1: I/O tag 17 (e011) QID 4 timeout, disable controller
+Nov 17 04:09:59 ejangi-nix kernel: nvme nvme1: Device not ready; aborting shutdown, CSTS=0x5
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1270877506 op 0x1:(WRITE) flags 0x903000 phys_seg 1 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158859684, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266685898 op 0x1:(WRITE) flags 0x903000 phys_seg 4 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335733, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335734, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335735, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335736, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266685938 op 0x1:(WRITE) flags 0x903000 phys_seg 3 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335738, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335739, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335740, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266685978 op 0x1:(WRITE) flags 0x903000 phys_seg 1 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335743, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266685994 op 0x1:(WRITE) flags 0x903000 phys_seg 2 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on dev nvme1n1p1, logical block 158335745, lost async page write
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266686026 op 0x1:(WRITE) flags 0x903000 phys_seg 1 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266686050 op 0x1:(WRITE) flags 0x903000 phys_seg 1 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266686074 op 0x1:(WRITE) flags 0x903000 phys_seg 6 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266686146 op 0x1:(WRITE) flags 0x903000 phys_seg 4 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: I/O error, dev nvme1n1, sector 1266686186 op 0x1:(WRITE) flags 0x903000 phys_seg 3 prio class 2
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #41032740: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: Aborting journal on device nvme1n1p1-8.
+Nov 17 04:09:59 ejangi-nix kernel: nvme nvme1: Disabling device after reset failure: 0
+Nov 17 04:09:59 ejangi-nix kernel: JBD2: I/O error when updating journal superblock for nvme1n1p1-8.
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): ext4_end_bio:368: I/O error 10 writing to inode 107509457 starting block 384282893)
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs error (device nvme1n1p1) in ext4_reserve_inode_write:6488: IO failure
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs (nvme1n1p1): failed to convert unwritten extents to written extents -- potential data loss!  (inode 107509457, error -5)
+Nov 17 04:09:59 ejangi-nix kernel: Buffer I/O error on device nvme1n1p1, logical block 384282889
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs error (device nvme1n1p1): ext4_dirty_inode:6702: inode #41032740: comm python3: mark_inode_dirty error
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs error (device nvme1n1p1) in ext4_dirty_inode:6703: IO failure
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs error (device nvme1n1p1): ext4_journal_check_start:86: comm php: Detected aborted journal
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs (nvme1n1p1): I/O error while writing superblock
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs (nvme1n1p1): Remounting filesystem read-only
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #41943432: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #39846887: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #41422294: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #41420715: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #42346322: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #41822115: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #39982861: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs warning (device nvme1n1p1): htree_dirblock_to_tree:1051: inode #42074279: lblock 0: comm python3: error -EIO reading directory block
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs (nvme1n1p1): I/O error while writing superblock
+Nov 17 04:09:59 ejangi-nix kernel: EXT4-fs (nvme1n1p1): shut down requested (2)

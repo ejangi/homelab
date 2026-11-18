@@ -13,6 +13,7 @@ use OCA\PhotoVariants\Listener\PreserveCaptureDate;
 use OCP\FilesMetadata\Event\MetadataLiveEvent;
 use OCP\FilesMetadata\Event\MetadataBackgroundEvent;
 use OCP\Files\Events\Node\NodeWrittenEvent;
+use OCP\Files\Events\Node\NodeTouchedEvent;
 use OCP\Files\Events\Node\NodeRenamedEvent;
 use OCP\Files\Events\Node\NodeDeletedEvent;
 use OCP\AppFramework\App;
@@ -28,6 +29,9 @@ class Application extends App implements IBootstrap {
     }
 
     public function register(IRegistrationContext $context): void {
+        $context->registerEventListener(NodeWrittenEvent::class, \OCA\PhotoVariants\Listener\QueueCaptureDate::class);
+        $context->registerMiddleware(\OCA\PhotoVariants\Middleware\MemoriesMiddleware::class, true);
+        $context->registerEventListener(NodeTouchedEvent::class, RefreshMobileIndex::class);
         $context->registerEventListener(MetadataLiveEvent::class, PreserveCaptureDate::class, -1000);
         $context->registerEventListener(MetadataBackgroundEvent::class, PreserveCaptureDate::class, -1000);
         $context->registerEventListener(LoadSidebar::class, LoadPhotos::class);

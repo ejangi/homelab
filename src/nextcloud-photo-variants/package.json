@@ -1,21 +1,25 @@
 {
   "name": "nextcloud-photo-variants",
-  "version": "0.2.3",
+  "version": "0.4.2",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "build": "esbuild src/bootstrap.js --bundle --format=esm --target=es2022 --outfile=js/bootstrap.mjs --legal-comments=linked",
-    "test": "node --test tests/bootstrap.test.mjs"
+    "build": "esbuild src/bootstrap.js src/review.js --bundle --format=esm --target=es2022 --outdir=js --out-extension:.js=.mjs --legal-comments=linked",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "@nextcloud/files": "4.1.1"
+    "@nextcloud/files": "4.1.1",
+    "@nextcloud/router": "3.2.0",
+    "@nextcloud/initial-state": "3.0.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
     "playwright-core": "1.65.1"
   },
   "overrides": {
-    "webdav": { "minimatch": "11.0.1" }
+    "webdav": {
+      "minimatch": "11.0.1"
+    }
   }
 }

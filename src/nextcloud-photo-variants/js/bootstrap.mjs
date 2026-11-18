@@ -660,6 +660,101 @@ function emit(name, ...event) {
   getBus().emit(name, ...event);
 }
 
+// node_modules/@nextcloud/router/dist/index.mjs
+function _generateUrlPath(url, params, options) {
+  const allOptions = { escape: true, ...options || {} };
+  const _build = function(text, vars) {
+    vars = vars || {};
+    return text.replace(/{([^{}]*)}/g, function(a, b) {
+      const r = vars[b];
+      if (allOptions.escape) {
+        return typeof r === "string" || typeof r === "number" ? encodeURIComponent(r.toString()) : encodeURIComponent(a);
+      } else {
+        return typeof r === "string" || typeof r === "number" ? r.toString() : a;
+      }
+    });
+  };
+  if (url.charAt(0) !== "/") {
+    url = "/" + url;
+  }
+  return _build(url, params || {});
+}
+function generateUrl(url, params, options) {
+  const allOptions = { noRewrite: false, ...options || {} };
+  ensureBaseUrlInNonDomEnvironment(allOptions);
+  const baseOrRootURL = options?.baseURL ?? getRootUrl();
+  if (!allOptions.noRewrite && typeof window !== "undefined" && window.OC?.config?.modRewriteWorking === true) {
+    return baseOrRootURL + _generateUrlPath(url, params, options);
+  }
+  return baseOrRootURL + "/index.php" + _generateUrlPath(url, params, options);
+}
+function generateFilePath(app, type, file) {
+  ensureDomEnvironment();
+  const isCore = window.OC?.coreApps?.includes(app) ?? false;
+  const isPHP = file.slice(-3) === "php";
+  let link = getRootUrl();
+  if (isPHP && !isCore) {
+    link += `/index.php/apps/${app}`;
+    if (type) {
+      link += `/${encodeURI(type)}`;
+    }
+    if (file !== "index.php") {
+      link += `/${file}`;
+    }
+  } else if (!isPHP && !isCore) {
+    link = getAppRootUrl(app);
+    if (type) {
+      link += `/${type}/`;
+    }
+    if (link.at(-1) !== "/") {
+      link += "/";
+    }
+    link += file;
+  } else {
+    if ((app === "settings" || app === "core" || app === "search") && type === "ajax") {
+      link += "/index.php";
+    }
+    if (app) {
+      link += `/${app}`;
+    }
+    if (type) {
+      link += `/${type}`;
+    }
+    link += `/${file}`;
+  }
+  return link;
+}
+function getRootUrl() {
+  ensureDomEnvironment();
+  let webroot = window._oc_webroot;
+  if (typeof webroot === "undefined") {
+    webroot = location.pathname;
+    const pos = webroot.indexOf("/index.php/");
+    if (pos !== -1) {
+      webroot = webroot.slice(0, pos);
+    } else {
+      const index = webroot.indexOf("/", 1);
+      webroot = webroot.slice(0, index > 0 ? index : void 0);
+    }
+  }
+  return webroot;
+}
+function getAppRootUrl(app) {
+  ensureDomEnvironment();
+  const webroots = window._oc_appswebroots ?? {};
+  return webroots[app] ?? "";
+}
+function ensureDomEnvironment() {
+  if (typeof window === "undefined") {
+    throw new Error("This function is only available in a DOM environment");
+  }
+}
+function ensureBaseUrlInNonDomEnvironment(options) {
+  if (typeof window === "undefined" && !options?.baseURL) {
+    throw new Error("This function requires baseURL option to be provided in non-DOM environments");
+  }
+}
+
 // node_modules/@nextcloud/browser-storage/dist/ScopedStorage.js
 var ScopedStorage = class _ScopedStorage {
   static GLOBAL_SCOPE_VOLATILE = "nextcloud_vol";
@@ -762,6 +857,34 @@ function getCurrentUser() {
     isAdmin: !!window._oc_isadmin
   };
   return currentUser;
+}
+
+// node_modules/@nextcloud/initial-state/dist/index.js
+function loadState(app, key, fallback) {
+  const selector = `#initial-state-${app}-${key}`;
+  if (window._nc_initial_state?.has(selector)) {
+    return window._nc_initial_state.get(selector);
+  } else if (!window._nc_initial_state) {
+    window._nc_initial_state = /* @__PURE__ */ new Map();
+  }
+  const elem = document.querySelector(selector);
+  if (elem === null) {
+    if (fallback !== void 0) {
+      return fallback;
+    }
+    throw new Error(`Could not find initial state ${key} of ${app}`);
+  }
+  try {
+    const parsedValue = JSON.parse(atob(elem.value));
+    window._nc_initial_state.set(selector, parsedValue);
+    return parsedValue;
+  } catch (error) {
+    console.error("[@nextcloud/initial-state] Could not parse initial state", { key, app, error });
+    if (fallback !== void 0) {
+      return fallback;
+    }
+    throw new Error(`Could not parse initial state ${key} of ${app}`, { cause: error });
+  }
 }
 
 // node_modules/@nextcloud/files/dist/globalScope.mjs
@@ -972,7 +1095,351 @@ function registerDavProperty(prop, namespace = { nc: "http://nextcloud.org/ns" }
   return true;
 }
 
+// src/variants-ui.js
+function formatFileSize(bytes) {
+  const size = Number(bytes);
+  if (!Number.isFinite(size) || size < 0) return "Unknown size";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const unit = size < 1e3 ? 0 : Math.min(Math.floor(Math.log(size) / Math.log(1e3)), units.length - 1);
+  const value = size / 1e3 ** unit;
+  return `${new Intl.NumberFormat(void 0, { maximumFractionDigits: unit === 0 ? 0 : value < 10 ? 2 : 1 }).format(value)} ${units[unit]}`;
+}
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text != null) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+async function api(path, data, signal) {
+  const response = await fetch(generateUrl(`/apps/photo_variants${path}`), {
+    method: data ? "POST" : "GET",
+    credentials: "same-origin",
+    signal,
+    headers: { Accept: "application/json", ...data ? {
+      "Content-Type": "application/json",
+      requesttoken: globalThis.OC?.requestToken || document.head?.dataset.requesttoken || ""
+    } : {} },
+    ...data ? { body: JSON.stringify(data) } : {}
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.message || "Unable to load photo variants");
+  return result;
+}
+function button(label, action, className) {
+  const element = node("button", label, className);
+  element.type = "button";
+  element.addEventListener("click", action);
+  return element;
+}
+function openDialog(title) {
+  const dialog = node("dialog", null, "pv-dialog");
+  dialog.setAttribute("aria-label", title);
+  const header = node("header");
+  header.append(node("h2", title), button("Close", () => dialog.close()));
+  dialog.append(header);
+  dialog.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dialog.close();
+    }
+  });
+  dialog.addEventListener("keyup", (event) => event.stopPropagation());
+  const previous = document.activeElement;
+  const escape = (event) => {
+    const open = [...document.querySelectorAll("dialog.pv-dialog[open]")];
+    if (event.key === "Escape" && open.at(-1) === dialog) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      dialog.close();
+    }
+  };
+  document.addEventListener("keydown", escape, true);
+  dialog.addEventListener("close", () => {
+    document.removeEventListener("keydown", escape, true);
+    dialog.remove();
+    if (previous?.isConnected) previous.focus();
+  }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+function photoCard(photo, preferred = false) {
+  const card = node("article", null, "pv-photo");
+  const image = node("img");
+  image.src = photo.preview;
+  image.alt = photo.name;
+  image.loading = "lazy";
+  const zoom = button("", () => {
+    const dialog = openDialog(photo.name);
+    const large = node("img", null, "pv-large-image");
+    large.src = photo.preview;
+    large.alt = photo.name;
+    dialog.append(large, node("p", photo.path));
+  }, "pv-preview-button");
+  zoom.setAttribute("aria-label", `Enlarge ${photo.name}`);
+  zoom.append(image);
+  image.addEventListener("error", () => {
+    zoom.replaceChildren(node("span", "Preview unavailable \u2014 original is still downloadable"));
+  }, { once: true });
+  card.append(zoom, node("h3", photo.name));
+  if (preferred) card.append(node("strong", "Displayed version", "pv-badge"));
+  const size = node("p", `${photo.isRaw ? "RAW \xB7 " : ""}${photo.format} \xB7 ${formatFileSize(photo.size)}`);
+  size.title = `${new Intl.NumberFormat().format(photo.size)} bytes`;
+  card.append(size);
+  if (photo.width && photo.height) card.append(node("p", `${photo.width} \xD7 ${photo.height}`));
+  if (photo.captureTime) card.append(node("p", new Date(photo.captureTime * 1e3).toLocaleString()));
+  card.append(node("p", photo.path, "pv-path"));
+  const download = node("a", photo.isRaw ? "Download original RAW" : "Download this version");
+  download.href = photo.download;
+  download.download = photo.name;
+  card.append(download);
+  return card;
+}
+async function showStack(fileId) {
+  const dialog = openDialog("Photo variants");
+  const content = node("div", "Loading variants\u2026");
+  dialog.append(content);
+  let stack;
+  let busy = false;
+  const render = () => {
+    content.replaceChildren(node("p", "Every file is preserved. Changing the displayed version updates the gallery after refresh."));
+    const grid = node("div", null, "pv-grid");
+    for (const photo of stack.members) {
+      const card = photoCard(photo, photo.id === stack.preferredId);
+      if (photo.canPrefer && photo.id !== stack.preferredId) card.append(button("Display this version", () => change("prefer", photo.id)));
+      if (photo.id !== stack.preferredId) card.append(button("Unlink from stack", () => change("unlink", stack.preferredId, photo.id)));
+      grid.append(card);
+    }
+    content.append(grid);
+    const review = node("a", "Review suggested variants");
+    review.href = generateUrl("/apps/photo_variants/");
+    content.append(review);
+  };
+  const change = async (action, preferredId, removeId = 0) => {
+    if (busy) return;
+    if (action === "unlink" && !window.confirm("Unlink this version? Both files will remain, and it will appear separately in the gallery.")) return;
+    busy = true;
+    for (const control of content.querySelectorAll("button")) control.disabled = true;
+    try {
+      stack = await api(`/stacks/${fileId}`, { revision: stack.revision, action, preferredId, removeId });
+      fileId = stack.preferredId;
+      if (!dialog.isConnected) return;
+      render();
+      dialog.querySelector("header button")?.focus();
+      document.dispatchEvent(new CustomEvent("photo-variants:changed"));
+    } catch (error) {
+      if (dialog.isConnected) content.prepend(node("p", error.message, "pv-error"));
+    } finally {
+      busy = false;
+      for (const control of content.querySelectorAll("button")) control.disabled = false;
+    }
+  };
+  try {
+    stack = await api(`/stacks/${fileId}`);
+    if (dialog.isConnected) render();
+  } catch (error) {
+    if (dialog.isConnected) content.textContent = error.message;
+  }
+}
+
+// src/originals.js
+function previewFileId(source, origin = window.location.origin) {
+  try {
+    const url = new URL(source, origin);
+    if (url.origin !== origin) return null;
+    const query = url.searchParams.get("fileId") || url.searchParams.get("fileid");
+    if (query && /^\d+$/.test(query)) return Number(query);
+    const match = url.pathname.match(/\/apps\/memories\/api\/image\/(?:preview|decodable)\/(\d+)(?:\/|$)/);
+    return match ? Number(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+function currentViewer(document2) {
+  const memories = document2.querySelector(".memories-viewer.fully-opened");
+  if (memories) {
+    const active = globalThis._m?.viewer?.photoswipe?.currSlide;
+    const fileId = Number(active?.data?.photo?.fileid);
+    if (Number.isSafeInteger(fileId) && fileId > 0 && active.holderElement?.classList.contains("active")) {
+      return { element: memories, id: fileId };
+    }
+    const slide = document2.querySelector('.pswp--open .pswp__item[aria-hidden="false"]');
+    const ids2 = new Set([...slide?.querySelectorAll("img, video[poster]") || []].map((element) => previewFileId(element.currentSrc || element.src || element.poster)).filter(Boolean));
+    return ids2.size === 1 ? { element: memories, id: [...ids2][0] } : null;
+  }
+  const viewer = document2.querySelector("#viewer");
+  if (!viewer) return null;
+  for (const element of [viewer, ...viewer.querySelectorAll(".viewer__file--active")]) {
+    let component = element.__vue__ || element.__vueParentComponent?.proxy;
+    for (let depth = 0; component && depth < 8; depth++, component = component.$parent) {
+      const id = component.currentFile?.fileid;
+      if (Number.isSafeInteger(Number(id)) && Number(id) > 0) return { element: viewer, id: Number(id) };
+    }
+  }
+  const ids = new Set([...viewer.querySelectorAll(".viewer__file--active img")].map((image) => previewFileId(image.currentSrc || image.src)).filter(Boolean));
+  return ids.size === 1 ? { element: viewer, id: [...ids][0] } : null;
+}
+function startOriginalControls() {
+  let current = null;
+  let panel = null;
+  let abort = null;
+  let scheduled = false;
+  const update = async () => {
+    scheduled = false;
+    const context = currentViewer(document);
+    if (context?.id === current?.id && context?.element === current?.element) return;
+    abort?.abort();
+    panel?.remove();
+    panel = null;
+    current = context;
+    if (!context) return;
+    abort = new AbortController();
+    const signal = abort.signal;
+    try {
+      const [response, stack] = await Promise.all([fetch(generateUrl(`/apps/photo_variants/originals/${context.id}`), {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        signal
+      }), api(`/stacks/${context.id}`, null, signal)]);
+      if (!response.ok) return;
+      const { originals = [] } = await response.json();
+      if (signal.aborted || context !== current || !context.element.isConnected || stack.members.length < 2) return;
+      panel = document.createElement("div");
+      panel.className = "pv-original-controls";
+      panel.setAttribute("role", "group");
+      panel.setAttribute("aria-label", "Photo variants and original downloads");
+      panel.append(button(`View variants \xB7 ${stack.members.length}`, () => showStack(context.id)));
+      for (const original of originals) {
+        const url = new URL(original.url, window.location.origin);
+        if (url.origin !== window.location.origin) continue;
+        const link = document.createElement("a");
+        link.href = url.href;
+        link.download = original.name;
+        link.textContent = original.isRaw ? `Download original RAW (${original.extension})` : `Download original (${original.extension})`;
+        link.title = original.name;
+        link.dataset.originalFileId = String(original.id);
+        panel.appendChild(link);
+      }
+      if (panel.children.length) context.element.appendChild(panel);
+    } catch (error) {
+      if (error.name !== "AbortError") panel?.remove();
+    }
+  };
+  const schedule = () => {
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(update);
+    }
+  };
+  new MutationObserver(schedule).observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["src", "srcset", "aria-hidden", "class"]
+  });
+  window.addEventListener("hashchange", schedule);
+  document.addEventListener("photo-variants:changed", () => {
+    current = null;
+    schedule();
+  });
+  schedule();
+}
+
+// src/people-selection.js
+var attached = /* @__PURE__ */ new WeakSet();
+function currentPersonFileIds(instance) {
+  return new Set((instance.faceFileIds || []).map(String));
+}
+function prunePersonSelection(instance) {
+  const available = currentPersonFileIds(instance);
+  const stale = Object.keys(instance.selection || {}).filter((id) => instance.selection[id] && !available.has(String(id)));
+  if (stale.length) instance.onUncheckFiles(stale);
+  return stale;
+}
+function attachPersonSelectionFix(instance) {
+  if (instance?.$options?.name !== "FaceContent" || attached.has(instance) || typeof instance.handleMove !== "function" || typeof instance.onUncheckFiles !== "function" || typeof instance.$watch !== "function") return false;
+  const original = instance.handleMove;
+  instance.handleMove = function(faceName, fileIds) {
+    prunePersonSelection(this);
+    const available = currentPersonFileIds(this);
+    const requested = [...new Set(fileIds.map(String))].filter((id) => available.has(id));
+    if (!requested.length) {
+      this.showMoveModal = false;
+      return Promise.resolve();
+    }
+    return original.call(this, faceName, requested);
+  };
+  const stop = instance.$watch(() => instance.faceFileIds, () => prunePersonSelection(instance), { immediate: true });
+  instance.$once("hook:beforeDestroy", stop);
+  attached.add(instance);
+  return true;
+}
+
+// src/people-layout.js
+var patched = /* @__PURE__ */ new WeakSet();
+var patchedInstances = /* @__PURE__ */ new WeakSet();
+function uniquePhotoSections(sections) {
+  let changed = false;
+  const result = sections.map((section) => {
+    const seen = /* @__PURE__ */ new Set();
+    const items = section.items.filter((item) => {
+      const id = String(item.id);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (items.length === section.items.length) return section;
+    changed = true;
+    return { ...section, items };
+  });
+  return changed ? result : sections;
+}
+function patchTiledLayout(options) {
+  if (options?.name !== "TiledLayout" || typeof options.computed?.tiledSections !== "function") return false;
+  if (patched.has(options)) return true;
+  const original = options.computed.tiledSections;
+  options.computed.tiledSections = function() {
+    const sections = uniquePhotoSections(this.sections);
+    if (sections === this.sections) return original.call(this);
+    return original.call({ sections, containerWidth: this.containerWidth, baseHeight: this.baseHeight });
+  };
+  patched.add(options);
+  return true;
+}
+async function startPeopleLayoutFix() {
+  try {
+    const config = loadState("photo_variants", "photos-layout-compat", null);
+    if (config?.version !== "8.0.0" || !/^fileFetcher-[\w-]+\.chunk\.mjs$/.test(config.chunk)) return;
+    const { T: layout } = await import(
+      /* @vite-ignore */
+      generateFilePath("photos", "", `js/${config.chunk}`)
+    );
+    if (!patchTiledLayout(layout)) return;
+    for (const ctor of Object.values(layout._Ctor || {})) patchTiledLayout(ctor.options);
+    const scan = () => {
+      for (const element of document.querySelectorAll(".face")) attachPersonSelectionFix(element.__vue__);
+      for (const element of document.querySelectorAll(".tiled-container")) {
+        const instance = element.__vue__;
+        if (!instance || patchedInstances.has(instance) || !patchTiledLayout(instance.$options)) continue;
+        const watcher = instance._computedWatchers?.tiledSections;
+        if (!watcher) continue;
+        watcher.getter = instance.$options.computed.tiledSections;
+        watcher.update();
+        instance.$forceUpdate();
+        patchedInstances.add(instance);
+      }
+    };
+    new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+    scan();
+  } catch {
+    console.warn("Photo Variants: Photos layout compatibility adapter unavailable");
+  }
+}
+
 // src/bootstrap.js
 registerDavProperty("nc:hidden");
 registerDavProperty("nc:photo-variants-prefer-edited");
+startOriginalControls();
+void startPeopleLayoutFix();
 /*! For license information please see bootstrap.mjs.LEGAL.txt */
