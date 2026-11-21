@@ -37,7 +37,7 @@ passed to the container; changing them alone does not change the n8n credential
 or the workflow URL. Update those in n8n when changing router settings.
 The checked-in workflow contains only a credential reference.
 
-Compose sets the shared data-table allowance to 1 GiB, configurable through
+Compose sets the shared data-table allowance to 5 GiB, configurable through
 `N8N_DATA_TABLES_MAX_SIZE_BYTES` in `.env`. The initial observed rate of roughly
 2,750 queries per hour projects to about 510 MiB of serialized rows per week;
 actual database size and traffic will vary. All other n8n data tables share

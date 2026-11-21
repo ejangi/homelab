@@ -46,3 +46,26 @@ Recovery files: `backups/n8n_backup_20261114_064157.dump` and
 The upgrade reports an unexpected index
 `uniq_734621b62ae63fdb4185a14495a838f` on `oc_sharing_share_recipients`;
 confirmed with `occ db:schema:check -v`, left intact pending investigation.
+
+## Stack update & data-table limit increase — 2026-11-22
+
+Raised `N8N_DATA_TABLES_MAX_SIZE_BYTES` default in `compose.yml` from 1 GiB
+(`1073741824`) to 5 GiB (`5368709120`) after seven days of AdGuard DNS query
+logs reached ~920 MB.
+
+Pre-upgrade backups: `backups/n8n_backup_20261121_224752.dump` and
+`backups/matrix_store_backup_20261121_224818.tar.gz`.
+
+Updated pinned container versions:
+- `n8nio/n8n`: `2.45.7` → `2.48.7` (latest stable 2.x; kept off `2.49.3` `next` and one-way `3.x`)
+- `ghcr.io/browserless/chromium`: `v2.58.1` → `v2.64.2`
+- `caddy`: `2.11.7` → `2.11.9`
+- `postgres` & `postgres_backup`: `15.19-alpine` → `15.20-alpine` (kept on PostgreSQL 15)
+- `grafana/grafana`: `13.3.0` → `13.3.1`
+- `grafana/loki`: `3.7.9` → `3.7.10`
+- `grafana/alloy`: `v1.21.3` → `v1.22.0`
+- `redis`: `8.2-alpine` → `8.10-alpine`
+- `rclone/rclone` (`src/icloud-photos-download/Dockerfile`): `1.75.0` → `1.76.0`
+- Local builds (`nextcloud` 35.0.3-apache, `matrix`, `matrix_store_backup`, `gnome-notifier`, `syslog-ng`) rebuilt with `--pull` to refresh upstream base layers.
+
+Post-upgrade verification confirmed all services up/healthy, n8n workflow/credential/data-table counts unchanged (19 / 1 / 16), and Nextcloud 35.0.3 reporting maintenance disabled with no DB upgrade pending.

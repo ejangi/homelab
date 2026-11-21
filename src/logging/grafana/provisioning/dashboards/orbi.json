@@ -83,7 +83,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{job=\"orbi\"} |~ \"(?i)(dropbear|sshd|authentication|login)\"",
+          "expr": "{job=\"orbi\"} |~ \"(?i)(dropbear|sshd|uhttpd|luci|authentication|login)\" != \"hostapd:\"",
           "queryType": "range"
         }
       ],

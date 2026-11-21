@@ -105,5 +105,48 @@ References: [Grafana sub-path hosting](https://grafana.com/tutorials/run-grafana
 and [Loki retention](https://grafana.com/docs/loki/latest/operations/storage/retention/).
 
 A provisioned **Orbi logs** dashboard at `/logs/d/orbi-logs` includes all logs,
-WAN firewall events, authentication events, and Wi-Fi events. The last two panels
-use text matching and may include unrelated lines containing those terms.
+WAN firewall events, router authentication events (excluding `hostapd:` Wi-Fi
+messages so SSH/LuCI logins stand out), and Wi-Fi events.
+
+`src/syslog-ng/entrypoint.sh` waits up to 30 seconds for
+`/var/lib/syslog-ng/syslog-ng.ctl` before starting its `logrotate` loop so
+startup-time rotation does not race `syslog-ng` socket creation.
+
+## WAN security alerts (n8n)
+
+`src/orbi-wan-alerts/orbi-wan-security-alerts-workflow.json` polls Loki every
+5 minutes over a 15-minute overlapping window and sends encrypted Markdown
+alerts through the reusable **Matrix Sender** workflow when high-signal WAN or
+router-auth activity appears:
+
+- **Ignored noise:** Stale/out-of-state TCP packets (anything other than a bare
+  `SYN`), late UDP return traffic from `SPT` `443`/`53`/`123`/`3478`/`3480`/`19302`
+  to ephemeral ports (`DPT >= 10000`), lone background packets, and `hostapd:`
+  Wi-Fi authentication lines.
+- **Alert triggers (configurable in the `Alert config` node):**
+  - `ORBI_WAN_FORWARD`: `>= 1` unsolicited TCP `SYN` or service-port packet
+    (`DPT < 10000`) aimed at a LAN host (IPv4 or IPv6).
+  - `ORBI_WAN_INPUT` port scan: `>= 3` distinct destination ports from one source.
+  - `ORBI_WAN_INPUT` service probe: `>= 2` unsolicited packets to service ports
+    (`DPT < 10000`) from one source.
+  - `ORBI_WAN_INPUT` burst: `>= 25` unsolicited packets from one source.
+  - Router auth: `>= 1` failed Dropbear/SSH/uHTTPd/LuCI authentication attempt
+    from any source, or any external (non-LAN) router auth/SSH event on either
+    Orbi node (routine successful LAN logins are suppressed by default).
+- **Deduplication & cooldown:** Delivered alerts are recorded in the
+  **Orbi WAN Security Alerts** n8n data table (60-minute cooldown per source and
+  category for WAN alerts; 15-minute cooldown for router auth).
+- **Tests:** Run `node scripts/test-orbi-wan-alerts.cjs` after editing
+  `src/orbi-wan-alerts/analyze-wan-logs.js`.
+
+## IPv6 WAN firewall logging check
+
+When ISP IPv4 is behind CGNAT (`100.64.0.0/10`) but native IPv6 is active,
+IPv6 traffic bypasses CGNAT and reaches the router directly. Verify on
+`orbi-rbr20` that `ORBI_WAN_INPUT` and `ORBI_WAN_FORWARD` rules are in a
+dual-stack (`inet`) nftables table covering both `wan` and `wan6` (and that
+unsolicited IPv6 forwarding is rejected/dropped):
+
+```sh
+nft list ruleset | grep -n -C 5 ORBI_WAN
+```

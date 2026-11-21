@@ -96,7 +96,8 @@ categories and description.
 ## Orbi syslog
 
 See [Orbi syslog receiver](docs/orbi-syslog.md) for the LAN TCP endpoint,
-UFW rules, retention, router verification commands, and Grafana search at `/logs/`.
+UFW rules, retention, router verification commands, Grafana search at `/logs/`,
+and the **Orbi WAN security alerts** n8n workflow (`src/orbi-wan-alerts/`).
 
 THE ICONIC adidas crossbody and messenger alerts: [setup and behavior](docs/iconic-adidas-bags.md).
 

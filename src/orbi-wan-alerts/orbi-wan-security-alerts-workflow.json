@@ -1,0 +1,630 @@
+{
+  "name": "Orbi WAN security alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/5 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000001",
+      "name": "Every 5 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000002",
+      "name": "Run on demand",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Tune thresholds here to balance alert sensitivity against false positives.\nconst incoming = $input.first()?.json || {};\nreturn [{\n  json: {\n    preview: incoming.preview === true,\n    ignored_udp_source_ports: [443, 53, 123, 3478, 3480, 19302],\n    service_port_max: 10000,\n    wan_forward_min_packets: 1,\n    port_scan_min_distinct_ports: 3,\n    service_probe_min_packets: 2,\n    burst_min_packets: 25,\n    wan_cooldown_minutes: 60,\n    auth_cooldown_minutes: 15,\n    alert_on_lan_auth_success: false,\n    trusted_lan_prefixes: ['10.0.0.', '127.', '::1', 'fe80:', 'fc', 'fd'],\n    grafana_url: 'https://something.something.ts.net/logs/d/orbi-logs',\n  },\n}];"
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000003",
+      "name": "Alert config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -960,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "is-preview-cond",
+              "leftValue": "={{ $json.preview }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000004",
+      "name": "Is preview?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -740,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Builds one representative synthetic IPv6 port-scan sample for end-of-setup Matrix previews.\nconst nowMs = Date.now();\nconst iso = (offsetSec) => new Date(nowMs + offsetSec * 1000).toISOString();\nconst ns = (offsetSec) => String(Math.floor((nowMs + offsetSec * 1000) * 1e6));\nconst ports = [22, 80, 443, 8080];\nconst values = ports.map((dpt, i) => [\n  ns(-45 + i * 10),\n  `received=${iso(-45 + i * 10)} sent=${iso(-45 + i * 10)} source=10.0.0.1 host=orbi-rbr20 facility=kern severity=warning raw=<4>Nov 21 12:00:0${i} orbi-rbr20 kernel: [2400000.000000] ORBI_WAN_INPUT IN=wan6 OUT= SRC=2001:db8:cafe::42 DST=2001:8004:4562:48c0::1 LEN=80 TC=0 HOPLIMIT=54 PROTO=TCP SPT=5120${i} DPT=${dpt} WINDOW=64240 RES=0x00 SYN URGP=0`,\n]);\nreturn [{\n  json: {\n    preview: true,\n    wan_streams: [{ stream: { job: 'orbi', device: 'orbi-rbr20', host: 'orbi-rbr20' }, values }],\n    auth_streams: [],\n  },\n}];"
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000005",
+      "name": "Build preview sample",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -460,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://loki:3100/loki/api/v1/query_range",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "{job=\"orbi\",device=\"orbi-rbr20\"} |~ \"ORBI_WAN_(INPUT|FORWARD) \""
+            },
+            {
+              "name": "start",
+              "value": "={{ String(Math.floor((Date.now() - 15 * 60 * 1000) * 1000000)) }}"
+            },
+            {
+              "name": "end",
+              "value": "={{ String(Math.floor(Date.now() * 1000000)) }}"
+            },
+            {
+              "name": "limit",
+              "value": "2000"
+            },
+            {
+              "name": "direction",
+              "value": "forward"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000006",
+      "name": "Query Loki WAN firewall (15m)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -480,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://loki:3100/loki/api/v1/query_range",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "{job=\"orbi\"} |~ \"(?i)(dropbear|sshd|uhttpd|luci|login|passwd|su:)\" != \"hostapd:\""
+            },
+            {
+              "name": "start",
+              "value": "={{ String(Math.floor((Date.now() - 15 * 60 * 1000) * 1000000)) }}"
+            },
+            {
+              "name": "end",
+              "value": "={{ String(Math.floor(Date.now() * 1000000)) }}"
+            },
+            {
+              "name": "limit",
+              "value": "500"
+            },
+            {
+              "name": "direction",
+              "value": "forward"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000007",
+      "name": "Query Loki Router auth (15m)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -240,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Analyzes Loki query_range streams for Orbi WAN firewall drops (IPv4 & IPv6)\n// and router admin authentication logs, returning deduplicatable Matrix alerts.\nconst cfg = $('Alert config').first().json;\nconst incoming = $input.first().json;\nconst isPreview = incoming.preview === true;\n\nconst wanResult = isPreview\n  ? { data: { result: incoming.wan_streams || [] } }\n  : $('Query Loki WAN firewall (15m)').first().json;\nconst authResult = isPreview\n  ? { data: { result: incoming.auth_streams || [] } }\n  : incoming;\n\nconst ignoredUdpSpts = new Set(cfg.ignored_udp_source_ports || [443, 53, 123, 3478, 3480, 19302]);\nconst servicePortMax = Number(cfg.service_port_max ?? 10000);\nconst wanForwardMinPackets = Number(cfg.wan_forward_min_packets ?? 1);\nconst portScanMinDistinctPorts = Number(cfg.port_scan_min_distinct_ports ?? 3);\nconst serviceProbeMinPackets = Number(cfg.service_probe_min_packets ?? 2);\nconst burstMinPackets = Number(cfg.burst_min_packets ?? 25);\nconst wanCooldownMinutes = Number(cfg.wan_cooldown_minutes ?? 60);\nconst authCooldownMinutes = Number(cfg.auth_cooldown_minutes ?? 15);\nconst grafanaUrl = String(cfg.grafana_url || 'https://something.something.ts.net/logs/d/orbi-logs');\n\nfunction esc(s) {\n  return String(s).replace(/([\\\\`*_{}[\\]<>|])/g, '\\\\$1');\n}\n\nfunction fmtBrisbane(ms) {\n  return new Intl.DateTimeFormat('en-AU', {\n    timeZone: 'Australia/Brisbane',\n    day: '2-digit',\n    month: 'short',\n    year: 'numeric',\n    hour: 'numeric',\n    minute: '2-digit',\n    second: '2-digit',\n    timeZoneName: 'short',\n  }).format(new Date(ms));\n}\n\nfunction fnv1a(str) {\n  let hash = 2166136261;\n  for (let i = 0; i < str.length; i++) {\n    hash = Math.imul(hash ^ str.charCodeAt(i), 16777619);\n  }\n  return (hash >>> 0).toString(36);\n}\n\nfunction parseTimestampMs(line, lokiTsNs) {\n  const mSent = line.match(/\\bsent=(\\S+)/);\n  if (mSent) {\n    const parsed = Date.parse(mSent[1]);\n    if (!Number.isNaN(parsed)) return parsed;\n  }\n  const ns = Number(lokiTsNs);\n  if (Number.isFinite(ns) && ns > 0) return Math.floor(ns / 1e6);\n  return Date.now();\n}\n\nfunction extractRaw(line) {\n  const idx = line.indexOf('raw=');\n  return idx >= 0 ? line.slice(idx + 4) : line;\n}\n\nfunction flattenStreams(lokiPayload) {\n  const out = [];\n  const streams = lokiPayload?.data?.result || [];\n  for (const s of streams) {\n    const labels = s.stream || {};\n    for (const [tsNs, line] of (s.values || [])) {\n      out.push({\n        tsMs: parseTimestampMs(line, tsNs),\n        device: labels.device || labels.host || 'orbi-rbr20',\n        line,\n        raw: extractRaw(line),\n      });\n    }\n  }\n  out.sort((a, b) => a.tsMs - b.tsMs);\n  return out;\n}\n\nfunction parseWanPacket(entry) {\n  const raw = entry.raw;\n  const mChain = raw.match(/\\b(ORBI_WAN_INPUT|ORBI_WAN_FORWARD)\\b/);\n  if (!mChain) return null;\n  const chain = mChain[1];\n  const mIn = raw.match(/\\bIN=(\\S+)/);\n  const mSrc = raw.match(/\\bSRC=(\\S+)/);\n  const mDst = raw.match(/\\bDST=(\\S+)/);\n  const mProto = raw.match(/\\bPROTO=(\\S+)/);\n  if (!mSrc || !mProto) return null;\n\n  const src = mSrc[1].toLowerCase();\n  const dst = mDst ? mDst[1].toLowerCase() : 'unknown';\n  const iface = mIn ? mIn[1] : 'wan';\n  const proto = mProto[1].toUpperCase();\n  const mSpt = raw.match(/\\bSPT=(\\d+)/);\n  const mDpt = raw.match(/\\bDPT=(\\d+)/);\n  const spt = mSpt ? Number(mSpt[1]) : null;\n  const dpt = mDpt ? Number(mDpt[1]) : null;\n  const isIpv6 = src.includes(':') || dst.includes(':');\n\n  // Filter benign stale/out-of-state packets so only unsolicited probes count.\n  if (proto === 'TCP') {\n    const afterProto = raw.slice(raw.indexOf('PROTO=TCP'));\n    const hasSyn = /\\bSYN\\b/.test(afterProto);\n    const hasAck = /\\bACK\\b/.test(afterProto);\n    const hasRst = /\\bRST\\b/.test(afterProto);\n    const hasFin = /\\bFIN\\b/.test(afterProto);\n    if (!hasSyn || hasAck || hasRst || hasFin) return null;\n  } else if (proto === 'UDP') {\n    if (spt !== null && ignoredUdpSpts.has(spt) && (dpt === null || dpt >= servicePortMax)) {\n      return null;\n    }\n  } else if (proto === 'ICMP' || proto === 'ICMPV6' || proto === '58') {\n    // Routine ICMP/ICMPv6 is excluded unless it becomes a high-volume burst.\n    return {\n      ...entry,\n      chain,\n      iface,\n      src,\n      dst,\n      proto,\n      spt,\n      dpt,\n      isIpv6,\n      isServicePort: false,\n      isBareSyn: false,\n      isIcmp: true,\n    };\n  }\n\n  return {\n    ...entry,\n    chain,\n    iface,\n    src,\n    dst,\n    proto,\n    spt,\n    dpt,\n    isIpv6,\n    isServicePort: dpt !== null && dpt < servicePortMax,\n    isBareSyn: proto === 'TCP',\n    isIcmp: false,\n  };\n}\n\nfunction formatPortList(portsSet, maxShown = 8) {\n  const sorted = [...portsSet].sort((a, b) => a - b);\n  if (sorted.length === 0) return 'none';\n  if (sorted.length <= maxShown) return sorted.join(', ');\n  return `${sorted.slice(0, maxShown).join(', ')} (+${sorted.length - maxShown} more)`;\n}\n\nconst alerts = [];\nconst nowIso = new Date().toISOString();\n\n// 1. Analyze WAN firewall drops (grouped by chain + source IP)\nconst wanEntries = flattenStreams(wanResult);\nconst byChainAndSrc = new Map();\n\nfor (const entry of wanEntries) {\n  const pkt = parseWanPacket(entry);\n  if (!pkt) continue;\n  const groupKey = `${pkt.chain}|${pkt.src}`;\n  if (!byChainAndSrc.has(groupKey)) {\n    byChainAndSrc.set(groupKey, {\n      chain: pkt.chain,\n      src: pkt.src,\n      device: pkt.device,\n      isIpv6: pkt.isIpv6,\n      ifaces: new Set(),\n      dsts: new Set(),\n      protos: new Set(),\n      allPorts: new Set(),\n      servicePorts: new Set(),\n      totalPackets: 0,\n      nonIcmpPackets: 0,\n      servicePortPackets: 0,\n      bareSynPackets: 0,\n      firstSeenMs: pkt.tsMs,\n      lastSeenMs: pkt.tsMs,\n    });\n  }\n  const g = byChainAndSrc.get(groupKey);\n  g.ifaces.add(pkt.iface);\n  g.dsts.add(pkt.dst);\n  g.protos.add(pkt.proto);\n  g.totalPackets += 1;\n  if (!pkt.isIcmp) g.nonIcmpPackets += 1;\n  if (pkt.dpt !== null) g.allPorts.add(pkt.dpt);\n  if (pkt.isServicePort) {\n    g.servicePortPackets += 1;\n    g.servicePorts.add(pkt.dpt);\n  }\n  if (pkt.isBareSyn) g.bareSynPackets += 1;\n  if (pkt.tsMs < g.firstSeenMs) g.firstSeenMs = pkt.tsMs;\n  if (pkt.tsMs > g.lastSeenMs) g.lastSeenMs = pkt.tsMs;\n}\n\nfor (const g of byChainAndSrc.values()) {\n  let category = null;\n  let title = '';\n  let reason = '';\n\n  if (g.chain === 'ORBI_WAN_FORWARD') {\n    const triggersForward =\n      (g.bareSynPackets >= wanForwardMinPackets) ||\n      (g.servicePortPackets >= wanForwardMinPackets) ||\n      (g.allPorts.size >= portScanMinDistinctPorts) ||\n      (g.nonIcmpPackets >= burstMinPackets);\n    if (triggersForward) {\n      category = 'wan_forward';\n      title = 'WAN forward probe blocked';\n      reason = `Unsolicited ${g.isIpv6 ? 'IPv6' : 'IPv4'} traffic targeting a LAN destination`;\n    }\n  } else {\n    // ORBI_WAN_INPUT: prioritize the single most specific signal per source IP.\n    if (g.allPorts.size >= portScanMinDistinctPorts) {\n      category = 'wan_port_scan';\n      title = 'WAN port scan blocked';\n      reason = `${g.allPorts.size} distinct destination ports probed`;\n    } else if (g.servicePortPackets >= serviceProbeMinPackets) {\n      category = 'wan_service_probe';\n      title = 'WAN service probe blocked';\n      reason = `${g.servicePortPackets} unsolicited packet(s) to service port(s) (< ${servicePortMax})`;\n    } else if (g.totalPackets >= burstMinPackets) {\n      category = 'wan_burst';\n      title = 'WAN traffic burst blocked';\n      reason = `${g.totalPackets} unsolicited WAN packets from one source`;\n    }\n  }\n\n  if (!category) continue;\n\n  const bucket = Math.floor(g.lastSeenMs / (wanCooldownMinutes * 60 * 1000));\n  const baseKey = `${category}:${g.src}:${bucket}`;\n  const alertKey = isPreview ? `preview:${baseKey}:${Date.now()}` : baseKey;\n  const prefix = isPreview ? '[Preview] ' : '';\n  const dstList = [...g.dsts].slice(0, 3).join(', ') + (g.dsts.size > 3 ? ` (+${g.dsts.size - 3} more)` : '');\n  const summary = `${reason} from ${g.src} (${[...g.protos].join('/')}, ports: ${formatPortList(g.allPorts)})`;\n\n  const lines = [\n    `\\u{1F6E1}\\uFE0F **${prefix}${title} (${esc(g.device)})**`,\n    '',\n    `- **Reason:** ${esc(reason)}`,\n    `- **Source IP:** \\`${esc(g.src)}\\` (${g.isIpv6 ? 'IPv6' : 'IPv4'})`,\n    `- **Destination:** \\`${esc(dstList)}\\` via \\`${esc([...g.ifaces].join(', '))}\\` (\\`${g.chain}\\`)`,\n    `- **Protocol / Ports:** ${esc([...g.protos].join(', '))} \\u00B7 DPT: \\`${esc(formatPortList(g.allPorts))}\\``,\n    `- **Packets:** ${g.totalPackets}${g.bareSynPackets ? ` (${g.bareSynPackets} TCP SYN)` : ''}`,\n    `- **Window (Brisbane):** ${fmtBrisbane(g.firstSeenMs)}${g.lastSeenMs > g.firstSeenMs ? ` \\u2013 ${fmtBrisbane(g.lastSeenMs)}` : ''}`,\n    '',\n    `[Open Orbi logs in Grafana](${grafanaUrl})`,\n  ];\n\n  alerts.push({\n    json: {\n      alert_key: alertKey,\n      category,\n      source_ip: g.src,\n      device: g.device,\n      event_count: g.totalPackets,\n      summary,\n      first_seen_at: new Date(g.firstSeenMs).toISOString(),\n      last_seen_at: new Date(g.lastSeenMs).toISOString(),\n      notified_at: nowIso,\n      matrix_request_id: `orbi-wan-${fnv1a(alertKey)}`,\n      is_preview: isPreview,\n      message: lines.join('\\n'),\n    },\n  });\n}\n\n// 2. Analyze router admin/SSH authentication logs (excluding hostapd Wi-Fi)\nconst alertOnLanAuthSuccess = cfg.alert_on_lan_auth_success === true;\nconst trustedLanPrefixes = (cfg.trusted_lan_prefixes || ['10.0.0.', '127.', '::1', 'fe80:', 'fc', 'fd']).map((p) => String(p).toLowerCase());\n\nfunction extractAuthSourceIp(raw) {\n  const mAngleV6 = raw.match(/\\bfrom\\s+<\\[?([0-9a-fA-F:]*:[0-9a-fA-F:]+)\\]?(?::\\d+)?>/);\n  if (mAngleV6) return mAngleV6[1].toLowerCase();\n  const mAngleV4 = raw.match(/\\bfrom\\s+<(\\d{1,3}(?:\\.\\d{1,3}){3})(?::\\d+)?>/);\n  if (mAngleV4) return mAngleV4[1];\n  const mBracketV6 = raw.match(/\\bfrom\\s+\\[([0-9a-fA-F:]+)\\](?::\\d+)?/);\n  if (mBracketV6) return mBracketV6[1].toLowerCase();\n  const mV4 = raw.match(/\\bfrom\\s+(\\d{1,3}(?:\\.\\d{1,3}){3})(?::\\d+)?\\b/);\n  if (mV4) return mV4[1];\n  const mV6 = raw.match(/\\bfrom\\s+([0-9a-fA-F:]*:[0-9a-fA-F:]+)\\b/);\n  if (mV6) return mV6[1].toLowerCase();\n  return 'local/unknown';\n}\n\nfunction isTrustedLanIp(ip) {\n  const lower = String(ip || '').toLowerCase();\n  return trustedLanPrefixes.some((p) => lower.startsWith(p));\n}\n\nfunction isAuthFailure(raw) {\n  return /\\b(bad password|failed login|login failed|nonexistent user|invalid user|authentication fail|auth fail|denied|rejected|maximum auth)\\b/i.test(raw);\n}\n\nfunction isInformationalDropbearNoise(raw) {\n  return /\\bdropbear\\[\\d+\\]:\\s+(Early exit:|Child connection from|Exit before auth from|Exit \\()/i.test(raw);\n}\n\nconst authEntries = flattenStreams(authResult).filter(\n  (e) => !/\\bhostapd:/.test(e.raw) && !/\\bcrond\\[\\d+\\]:/.test(e.raw) && !/\\blogread\\[\\d+\\]:/.test(e.raw)\n);\n\nconst authGroups = new Map();\nfor (const entry of authEntries) {\n  const srcIp = extractAuthSourceIp(entry.raw);\n  const failed = isAuthFailure(entry.raw);\n  const fromLan = isTrustedLanIp(srcIp);\n\n  // Skip routine LAN logins and benign Dropbear lifecycle noise unless they are\n  // failed auth attempts or originate from an external (non-LAN) IP.\n  if (!failed) {\n    if (srcIp === 'local/unknown' && isInformationalDropbearNoise(entry.raw)) continue;\n    if (fromLan && !alertOnLanAuthSuccess) continue;\n  }\n\n  const groupKey = `${entry.device}|${srcIp}`;\n  if (!authGroups.has(groupKey)) {\n    authGroups.set(groupKey, {\n      device: entry.device,\n      src: srcIp,\n      events: [],\n      firstSeenMs: entry.tsMs,\n      lastSeenMs: entry.tsMs,\n    });\n  }\n  const g = authGroups.get(groupKey);\n  g.events.push(entry.raw);\n  if (entry.tsMs < g.firstSeenMs) g.firstSeenMs = entry.tsMs;\n  if (entry.tsMs > g.lastSeenMs) g.lastSeenMs = entry.tsMs;\n}\n\nfor (const g of authGroups.values()) {\n  const bucket = Math.floor(g.lastSeenMs / (authCooldownMinutes * 60 * 1000));\n  const baseKey = `router_auth:${g.device}:${g.src}:${bucket}`;\n  const alertKey = isPreview ? `preview:${baseKey}:${Date.now()}` : baseKey;\n  const prefix = isPreview ? '[Preview] ' : '';\n  const sampleLines = g.events\n    .slice(0, 3)\n    .map((line) => line.replace(/^<\\d+>\\w+\\s+\\d+\\s+\\d+:\\d+:\\d+\\s+\\S+\\s+/, '').slice(0, 180));\n  const summary = `${g.events.length} router auth event(s) on ${g.device} from ${g.src}`;\n\n  const lines = [\n    `\\u{1F510} **${prefix}Router authentication event (${esc(g.device)})**`,\n    '',\n    `- **Source:** \\`${esc(g.src)}\\``,\n    `- **Events:** ${g.events.length}`,\n    `- **Time (Brisbane):** ${fmtBrisbane(g.firstSeenMs)}${g.lastSeenMs > g.firstSeenMs ? ` \\u2013 ${fmtBrisbane(g.lastSeenMs)}` : ''}`,\n    '',\n    ...sampleLines.map((s) => `> \\`${s.replace(/`/g, \"'\")}\\``),\n    '',\n    `[Open Orbi logs in Grafana](${grafanaUrl})`,\n  ];\n\n  alerts.push({\n    json: {\n      alert_key: alertKey,\n      category: 'router_auth',\n      source_ip: g.src,\n      device: g.device,\n      event_count: g.events.length,\n      summary,\n      first_seen_at: new Date(g.firstSeenMs).toISOString(),\n      last_seen_at: new Date(g.lastSeenMs).toISOString(),\n      notified_at: nowIso,\n      matrix_request_id: `orbi-wan-${fnv1a(alertKey)}`,\n      is_preview: isPreview,\n      message: lines.join('\\n'),\n    },\n  });\n}\n\nreturn alerts;\n"
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000008",
+      "name": "Analyze WAN & auth events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        20,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "value": "JLzVsdRddiYBbeZb",
+          "mode": "list",
+          "cachedResultName": "Orbi WAN Security Alerts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "alert_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.alert_key }}"
+            }
+          ]
+        }
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000009",
+      "name": "Only new alerts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        280,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "wv07Z6jDBKWlgksk",
+          "mode": "list",
+          "cachedResultName": "Matrix Sender"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "message": "={{ $json.message }}",
+            "format": "markdown",
+            "encrypted": true,
+            "request_id": "={{ $json.matrix_request_id }}"
+          },
+          "schema": [
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "room_id",
+              "displayName": "room_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "format",
+              "displayName": "format",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "encrypted",
+              "displayName": "encrypted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "image_url",
+              "displayName": "image_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "image_alt",
+              "displayName": "image_alt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000010",
+      "name": "Send Matrix notification",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        540,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "not-preview-cond",
+              "leftValue": "={{ $('Only new alerts').item.json.is_preview }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000011",
+      "name": "Is not preview?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        780,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const alert = $('Only new alerts').item.json;\nreturn { json: { alert_key: alert.alert_key, category: alert.category, source_ip: alert.source_ip, device: alert.device, event_count: alert.event_count, summary: alert.summary, first_seen_at: alert.first_seen_at, last_seen_at: alert.last_seen_at, notified_at: alert.notified_at, matrix_event_id: $json.event_id ?? '' } };"
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000012",
+      "name": "Prepare delivered alert record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "JLzVsdRddiYBbeZb",
+          "mode": "list",
+          "cachedResultName": "Orbi WAN Security Alerts"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": [
+            {
+              "id": "alert_key",
+              "displayName": "alert_key",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source_ip",
+              "displayName": "source_ip",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "device",
+              "displayName": "device",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_count",
+              "displayName": "event_count",
+              "type": "number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "summary",
+              "displayName": "summary",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "first_seen_at",
+              "displayName": "first_seen_at",
+              "type": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen_at",
+              "displayName": "last_seen_at",
+              "type": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "notified_at",
+              "displayName": "notified_at",
+              "type": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "matrix_event_id",
+              "displayName": "matrix_event_id",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b1a7e1c2-2d13-4f88-9a01-100000000013",
+      "name": "Record delivered alert",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1260,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "Every 5 minutes": {
+      "main": [
+        [
+          {
+            "node": "Alert config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run on demand": {
+      "main": [
+        [
+          {
+            "node": "Alert config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert config": {
+      "main": [
+        [
+          {
+            "node": "Is preview?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is preview?": {
+      "main": [
+        [
+          {
+            "node": "Build preview sample",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Query Loki WAN firewall (15m)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build preview sample": {
+      "main": [
+        [
+          {
+            "node": "Analyze WAN & auth events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Loki WAN firewall (15m)": {
+      "main": [
+        [
+          {
+            "node": "Query Loki Router auth (15m)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Loki Router auth (15m)": {
+      "main": [
+        [
+          {
+            "node": "Analyze WAN & auth events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze WAN & auth events": {
+      "main": [
+        [
+          {
+            "node": "Only new alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new alerts": {
+      "main": [
+        [
+          {
+            "node": "Send Matrix notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Matrix notification": {
+      "main": [
+        [
+          {
+            "node": "Is not preview?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is not preview?": {
+      "main": [
+        [
+          {
+            "node": "Prepare delivered alert record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Prepare delivered alert record": {
+      "main": [
+        [
+          {
+            "node": "Record delivered alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Australia/Brisbane",
+    "errorWorkflow": "fOszDr3Us7EmONPm"
+  }
+}
