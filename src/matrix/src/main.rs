@@ -1,6 +1,13 @@
 #![recursion_limit = "256"]
 
-use std::{env, fs, io::Cursor, path::{Path, PathBuf}, time::Duration};
+use std::{
+    env, fs,
+    future::Future,
+    io::Cursor,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
@@ -165,25 +172,91 @@ fn start_matrix_sync_loop(client: Client, role: &'static str) {
     });
 }
 
+const BOOTSTRAP_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
+const BOOTSTRAP_RETRY_INITIAL_DELAY: Duration = Duration::from_secs(5);
+const BOOTSTRAP_RETRY_MAX_DELAY: Duration = Duration::from_secs(60);
+
+fn next_bootstrap_retry_delay(current: Duration, max: Duration) -> Duration {
+    current.saturating_mul(2).min(max)
+}
+
+async fn retry_bootstrap_until_ready<IsReady, IsReadyFut, Attempt, AttemptFut, Sleep, SleepFut>(
+    mut is_ready: IsReady,
+    mut attempt: Attempt,
+    mut sleep: Sleep,
+    attempt_timeout: Duration,
+    initial_delay: Duration,
+    max_delay: Duration,
+) where
+    IsReady: FnMut() -> IsReadyFut,
+    IsReadyFut: Future<Output = bool>,
+    Attempt: FnMut() -> AttemptFut,
+    AttemptFut: Future<Output = Result<()>>,
+    Sleep: FnMut(Duration) -> SleepFut,
+    SleepFut: Future<Output = ()>,
+{
+    let mut delay = initial_delay;
+    loop {
+        if is_ready().await {
+            return;
+        }
+        sleep(delay).await;
+        if is_ready().await {
+            return;
+        }
+        let next_delay = next_bootstrap_retry_delay(delay, max_delay);
+        match tokio::time::timeout(attempt_timeout, attempt()).await {
+            Ok(Ok(())) => {
+                info!("Matrix client bootstrap succeeded on background retry");
+                return;
+            }
+            Ok(Err(error)) => {
+                warn!(
+                    error = ?error,
+                    retry_in_secs = next_delay.as_secs(),
+                    "Background Matrix client bootstrap attempt failed; will retry"
+                );
+            }
+            Err(_) => {
+                warn!(
+                    retry_in_secs = next_delay.as_secs(),
+                    "Background Matrix client bootstrap attempt timed out; will retry"
+                );
+            }
+        }
+        delay = next_delay;
+    }
+}
+
+#[derive(Clone)]
 struct AppState {
     config: Config,
     pool: PgPool,
-    client: RwLock<Option<Client>>,
-    monitor_client: RwLock<Option<Client>>,
-    lifecycle_lock: Mutex<()>,
-    send_lock: Mutex<()>,
+    client: Arc<RwLock<Option<Client>>>,
+    monitor_client: Arc<RwLock<Option<Client>>>,
+    lifecycle_lock: Arc<Mutex<()>>,
+    send_lock: Arc<Mutex<()>>,
 }
 
 impl AppState {
+    async fn is_bootstrapped(&self) -> bool {
+        self.client.read().await.is_some() && self.monitor_client.read().await.is_some()
+    }
+
     async fn bootstrap(&self) -> Result<SetupStatus> {
         let _guard = self.lifecycle_lock.lock().await;
 
         if let Some(client) = self.client.read().await.clone() {
             let monitor_client = match self.monitor_client.read().await.clone() {
                 Some(monitor_client) => monitor_client,
-                None => self.bootstrap_monitor().await?,
+                None => {
+                    let monitor_client = self.bootstrap_monitor().await?;
+                    *self.monitor_client.write().await = Some(monitor_client.clone());
+                    start_matrix_sync_loop(monitor_client.clone(), "delivery monitor");
+                    info!("Matrix delivery monitor initialized");
+                    monitor_client
+                }
             };
-            *self.monitor_client.write().await = Some(monitor_client.clone());
             return Ok(self.setup_status(Some(client), Some(monitor_client)).await);
         }
 
@@ -245,13 +318,13 @@ impl AppState {
             .await
             .context("performing initial Matrix sync")?;
 
-        start_matrix_sync_loop(client.clone(), "sender");
-
         *self.client.write().await = Some(client.clone());
+        start_matrix_sync_loop(client.clone(), "sender");
         info!("Matrix sender client initialized");
 
         let monitor_client = self.bootstrap_monitor().await?;
         *self.monitor_client.write().await = Some(monitor_client.clone());
+        start_matrix_sync_loop(monitor_client.clone(), "delivery monitor");
         info!("Matrix delivery monitor initialized");
         Ok(self.setup_status(Some(client), Some(monitor_client)).await)
     }
@@ -365,7 +438,6 @@ impl AppState {
             ));
         }
 
-        start_matrix_sync_loop(client.clone(), "delivery monitor");
         Ok(client)
     }
 
@@ -1393,6 +1465,45 @@ impl Fairing for CleanupFairing {
     }
 }
 
+#[derive(Clone)]
+struct BootstrapRetryFairing;
+
+#[rocket::async_trait]
+impl Fairing for BootstrapRetryFairing {
+    fn info(&self) -> Info {
+        Info {
+            name: "bootstrap retry",
+            kind: Kind::Ignite,
+        }
+    }
+
+    async fn on_ignite(&self, rocket: rocket::Rocket<rocket::Build>) -> rocket::fairing::Result {
+        let Some(state) = rocket.state::<AppState>().cloned() else {
+            return Err(rocket);
+        };
+        if !state.is_bootstrapped().await && !state.config.password.is_empty() {
+            tokio::spawn(async move {
+                retry_bootstrap_until_ready(
+                    || {
+                        let state = state.clone();
+                        async move { state.is_bootstrapped().await }
+                    },
+                    || {
+                        let state = state.clone();
+                        async move { state.bootstrap().await.map(|_| ()) }
+                    },
+                    tokio::time::sleep,
+                    BOOTSTRAP_ATTEMPT_TIMEOUT,
+                    BOOTSTRAP_RETRY_INITIAL_DELAY,
+                    BOOTSTRAP_RETRY_MAX_DELAY,
+                )
+                .await;
+            });
+        }
+        Ok(rocket)
+    }
+}
+
 #[rocket::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -1413,25 +1524,31 @@ async fn main() -> Result<()> {
     let state = AppState {
         config,
         pool,
-        client: RwLock::new(None),
-        monitor_client: RwLock::new(None),
-        lifecycle_lock: Mutex::new(()),
-        send_lock: Mutex::new(()),
+        client: Arc::new(RwLock::new(None)),
+        monitor_client: Arc::new(RwLock::new(None)),
+        lifecycle_lock: Arc::new(Mutex::new(())),
+        send_lock: Arc::new(Mutex::new(())),
     };
 
-    match tokio::time::timeout(Duration::from_secs(30), state.bootstrap()).await {
+    match tokio::time::timeout(BOOTSTRAP_ATTEMPT_TIMEOUT, state.bootstrap()).await {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => {
-            warn!(error = ?error, "Matrix client bootstrap did not complete; use the setup endpoint to retry");
+            warn!(
+                error = ?error,
+                "Matrix client bootstrap did not complete; retrying in background or via POST /v1/setup/bootstrap"
+            );
         }
         Err(_) => {
-            warn!("Matrix client bootstrap timed out; use the setup endpoint to retry");
+            warn!(
+                "Matrix client bootstrap timed out; retrying in background or via POST /v1/setup/bootstrap"
+            );
         }
     }
 
     rocket::build()
         .manage(state)
         .attach(CleanupFairing)
+        .attach(BootstrapRetryFairing)
         .mount(
             "/",
             rocket::routes![
@@ -1563,5 +1680,106 @@ mod tests {
         })
         .expect("response is serializable");
         assert!(plaintext.get("monitor_verified").is_none());
+    }
+
+    #[test]
+    fn bootstrap_retry_delay_doubles_and_caps() {
+        let max = Duration::from_secs(60);
+        assert_eq!(
+            next_bootstrap_retry_delay(Duration::from_secs(5), max),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            next_bootstrap_retry_delay(Duration::from_secs(10), max),
+            Duration::from_secs(20)
+        );
+        assert_eq!(
+            next_bootstrap_retry_delay(Duration::from_secs(40), max),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            next_bootstrap_retry_delay(Duration::from_secs(60), max),
+            Duration::from_secs(60)
+        );
+    }
+
+    #[tokio::test]
+    async fn bootstrap_retry_recovers_after_errors_and_timeouts() {
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let recorded_delays = Arc::new(Mutex::new(Vec::new()));
+
+        let attempts_ref = attempts.clone();
+        let delays_ref = recorded_delays.clone();
+        retry_bootstrap_until_ready(
+            || async { false },
+            || {
+                let attempts_ref = attempts_ref.clone();
+                async move {
+                    match attempts_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                        0 => Err(anyhow!("transient dns error")),
+                        1 => {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            Ok(())
+                        }
+                        _ => Ok(()),
+                    }
+                }
+            },
+            |delay| {
+                let delays_ref = delays_ref.clone();
+                async move {
+                    delays_ref.lock().await.push(delay);
+                }
+            },
+            Duration::from_millis(10),
+            Duration::from_secs(5),
+            Duration::from_secs(15),
+        )
+        .await;
+
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(
+            *recorded_delays.lock().await,
+            vec![
+                Duration::from_secs(5),
+                Duration::from_secs(10),
+                Duration::from_secs(15),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn bootstrap_retry_exits_when_already_initialized() {
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let attempts_ref = attempts.clone();
+        let ready_check = ready.clone();
+        let ready_during_sleep = ready.clone();
+        retry_bootstrap_until_ready(
+            || {
+                let ready_check = ready_check.clone();
+                async move { ready_check.load(std::sync::atomic::Ordering::SeqCst) }
+            },
+            || {
+                let attempts_ref = attempts_ref.clone();
+                async move {
+                    attempts_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+            |_delay| {
+                let ready_during_sleep = ready_during_sleep.clone();
+                async move {
+                    ready_during_sleep.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            },
+            Duration::from_secs(1),
+            Duration::from_secs(5),
+            Duration::from_secs(60),
+        )
+        .await;
+
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }
