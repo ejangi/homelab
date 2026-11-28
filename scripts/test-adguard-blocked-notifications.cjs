@@ -26,4 +26,25 @@ assert.equal(run([q('s','1','','SnapKit.COM.'),q('sub','1','','api.snapkit.com')
 assert.equal(run([q('boundary','1','','notsnapkit.com')]).length,1);
 assert.equal(run([q('custom','1','','api.example.com')],[],[' example.com. ']).length,0);
 assert.equal(run([q('enabled','1','','snapkit.com')],[],[]).length,1);
+assert.equal(run([
+  q('tr','1','','tr.snapchat.com'),
+  q('tr6','1','','tr6.snapchat.com'),
+  q('tr-upper','1','','TR12.SNAPCHAT.COM.'),
+  q('tr-sub','1','','sub.tr.snapchat.com'),
+  q('tr6-sub','1','','sub.tr6.snapchat.com'),
+],[],['tr*.snapchat.com']).length,0);
+assert.equal(run([q('root','1','','snapchat.com')],[],['tr*.snapchat.com']).length,1);
+assert.equal(run([q('www','1','','www.snapchat.com')],[],['tr*.snapchat.com']).length,1);
+assert.equal(run([q('prefix-boundary','1','','nottr.snapchat.com')],[],['tr*.snapchat.com']).length,1);
+assert.equal(run([q('prefix-boundary-2','1','','nottr6.snapchat.com')],[],['tr*.snapchat.com']).length,1);
+assert.equal(run([q('label-boundary','1','','tr.other.snapchat.com')],[],['tr*.snapchat.com']).length,1);
+assert.equal(run([q('domain-boundary','1','','tr6.notsnapchat.com')],[],['tr*.snapchat.com']).length,1);
+
+const workflow = JSON.parse(readFileSync('src/adguard/adguard-blocked-notifications-workflow.json','utf8'));
+const prepareNode = workflow.nodes.find(n => n.name === 'Prepare notification batches');
+assert.equal(prepareNode.parameters.jsCode.trim(), source.trim());
+const filtersNode = workflow.nodes.find(n => n.name === 'Notification filters');
+const configured = vm.runInNewContext('(function(){'+filtersNode.parameters.jsCode+'})()', {})[0].json.excluded_domains;
+assert.equal(run([q('cfg-tr','1','','tr.snapchat.com'),q('cfg-tr6','1','','tr6.snapchat.com')],[],configured).length,0);
+assert.equal(run([q('cfg-ok','1','','www.snapchat.com')],[],configured).length,1);
 console.log('Configurable domain exclusions passed');

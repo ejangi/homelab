@@ -1,7 +1,10 @@
-// Domains match themselves and subdomains, case-insensitively.
-const excludedDomains = $('Notification filters').first().json.excluded_domains
-  .map(domain => domain.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean);
-const excluded = domain => excludedDomains.some(filter => domain === filter || domain.endsWith('.' + filter));
+// Domains and * label wildcards match themselves and subdomains, case-insensitively.
+const escapeRegex = value => value.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+const excludedPatterns = $('Notification filters').first().json.excluded_domains
+  .map(domain => domain.trim().toLowerCase().replace(/\.$/, ''))
+  .filter(Boolean)
+  .map(pattern => new RegExp('^(?:.*\\.)?' + escapeRegex(pattern).replace(/\*/g, '[^.]*') + '$'));
+const excluded = domain => excludedPatterns.some(pattern => pattern.test(domain));
 // Persist these immutable batches before delivery so retries reuse the same payload.
 // Keep one outstanding report during an outage. Do not build a queue of
 // immutable messages that would all be released together on recovery.

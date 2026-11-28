@@ -121,11 +121,15 @@ The temporary webhook workflows and seeded query records were removed.
 ### Notification exclusions
 
 Edit `excluded_domains` in the child workflow's **Notification filters** Code
-node to add domains (`snapkit.com` and `sc-static.net`). Each entry suppresses that domain
-and its subdomains, case-insensitively, from newly prepared Matrix batches.
-Matching respects domain boundaries: `notsnapkit.com` is not excluded.
-An empty list disables exclusions. DNS blocking and archived query records are
-unaffected. Removing an exclusion makes retained, previously unreported queries
-eligible again. Existing immutable pending batches retain their original payload
-for safe idempotent retries. Keep the checked-in workflow JSON synchronized when
-editing the live list.
+node to add domains or `*` label wildcard patterns (`snapkit.com`,
+`sc-static.net`, and `tr*.snapchat.com`). Each entry suppresses matching domains
+and their subdomains, case-insensitively, from newly prepared Matrix batches.
+`*` matches zero or more characters within a single DNS label, so
+`tr*.snapchat.com` suppresses `tr.snapchat.com`, `tr6.snapchat.com`, and their
+subdomains without matching `snapchat.com`, `www.snapchat.com`, or
+`tr.other.snapchat.com`. Matching respects domain boundaries: `notsnapkit.com`
+and `nottr6.snapchat.com` are not excluded. An empty list disables exclusions.
+DNS blocking and archived query records are unaffected. Removing an exclusion
+makes retained, previously unreported queries eligible again. Existing immutable
+pending batches retain their original payload for safe idempotent retries. Keep
+the checked-in workflow JSON synchronized when editing the live list.
