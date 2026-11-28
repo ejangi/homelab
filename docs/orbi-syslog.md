@@ -62,7 +62,7 @@ for hostname and raw-message preservation.
 
 ## Grafana log search
 
-Grafana is served at `https://something.something.ts.net/logs/`
+Grafana is served at `https://${N8N_HOST}/logs/`
 through the existing Caddy HTTPS endpoint. Log in as `admin` with the initial
 `GRAFANA_ADMIN_PASSWORD` stored only in the root `.env`. Grafana stores subsequent
 password changes in its persistent database; changing the bootstrap environment

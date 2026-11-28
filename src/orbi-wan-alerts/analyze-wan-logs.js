@@ -19,7 +19,8 @@ const serviceProbeMinPackets = Number(cfg.service_probe_min_packets ?? 2);
 const burstMinPackets = Number(cfg.burst_min_packets ?? 25);
 const wanCooldownMinutes = Number(cfg.wan_cooldown_minutes ?? 60);
 const authCooldownMinutes = Number(cfg.auth_cooldown_minutes ?? 15);
-const grafanaUrl = String(cfg.grafana_url || 'https://something.something.ts.net/logs/d/orbi-logs');
+const envHost = (typeof $env !== 'undefined' && $env?.N8N_HOST) || (typeof process !== 'undefined' && process.env?.N8N_HOST) || '';
+const grafanaUrl = String(cfg.grafana_url || (envHost ? `https://${envHost}/logs/d/orbi-logs` : '/logs/d/orbi-logs'));
 
 function esc(s) {
   return String(s).replace(/([\\`*_{}[\]<>|])/g, '\\$1');

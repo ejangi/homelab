@@ -61,7 +61,7 @@
 
 # This is the user-facing endpoint. The certificate is issued and renewed by
 # `tailscale cert`, so browsers and mobile apps trust it normally.
-something.something.ts.net {
+{$N8N_HOST} {
     tls /etc/caddy/tailscale-certs/cert.pem /etc/caddy/tailscale-certs/key.pem
     import service_routes
 }

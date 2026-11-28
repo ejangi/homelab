@@ -3,7 +3,7 @@
 Installed on 15 November 2026: Memories 11.1.4 and Recognize 13.2.0 on
 Nextcloud 35.0.3. Both apps are enabled for existing accounts.
 
-Open [Memories](https://something.something.ts.net/cloud/apps/memories/)
+Open Memories at `https://${N8N_HOST}/cloud/apps/memories/`
 with Tailscale connected and sign in as `ejangi`. The timeline is configured
 to `/Photos`, including the existing Photo Variants samples. People uses
 Recognize's local face detection and clustering; no external AI service is used.

@@ -24,7 +24,7 @@ requirements.
 
 ## Nextcloud iCloud Drive
 
-Open https://something.something.ts.net/cloud/ with Tailscale connected.
+Open `https://${N8N_HOST}/cloud/` (using `N8N_HOST` from `.env`) with Tailscale connected.
 Sign in as `admin` using `NEXTCLOUD_ADMIN_PASSWORD` in the local `.env`.
 Caddy uses the existing Tailscale HTTPS certificate.
 

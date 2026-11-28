@@ -13,7 +13,7 @@ const defaultConfig = {
   burst_min_packets: 25,
   wan_cooldown_minutes: 60,
   auth_cooldown_minutes: 15,
-  grafana_url: 'https://something.something.ts.net/logs/d/orbi-logs',
+  grafana_url: 'https://example.ts.net/logs/d/orbi-logs',
 };
 
 function makeStream(device, lines) {
@@ -23,7 +23,7 @@ function makeStream(device, lines) {
   };
 }
 
-function runAnalyzer({ wanStreams = [], authStreams = [], config = defaultConfig, preview = false }) {
+function runAnalyzer({ wanStreams = [], authStreams = [], config = defaultConfig, preview = false, env = {} }) {
   const wanPayload = { data: { result: wanStreams } };
   const authPayload = { data: { result: authStreams } };
   const inputFirst = preview
@@ -31,6 +31,7 @@ function runAnalyzer({ wanStreams = [], authStreams = [], config = defaultConfig
     : { json: authPayload };
 
   return vm.runInNewContext(`(function(){\n${source}\n})()`, {
+    $env: env,
     $input: { first: () => inputFirst },
     $: (name) => {
       if (name === 'Alert config') return { first: () => ({ json: config }) };
@@ -143,6 +144,21 @@ function runAnalyzer({ wanStreams = [], authStreams = [], config = defaultConfig
   assert.equal(out[0].json.is_preview, true);
   assert.match(out[0].json.alert_key, /^preview:/);
   assert.match(out[0].json.message, /\[Preview\]/);
+}
+
+// 8. Grafana URL falls back to $env.N8N_HOST when omitted from config
+{
+  const { grafana_url, ...configWithoutUrl } = defaultConfig;
+  const lines = [22, 80, 443].map((dpt, i) =>
+    `received=2026-11-21T10:45:0${i}+10:00 sent=2026-11-21T10:45:0${i}+10:00 raw=<4>Nov 21 10:45:0${i} orbi-rbr20 kernel: [51] ORBI_WAN_INPUT IN=wan6 OUT= SRC=2001:db8:cafe::2 DST=2001:8004:4562:48c0::1 PROTO=TCP SPT=4910${i} DPT=${dpt} SYN URGP=0`
+  );
+  const out = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbr20', lines)],
+    config: configWithoutUrl,
+    env: { N8N_HOST: 'host.example.ts.net' },
+  });
+  assert.equal(out.length, 1);
+  assert.match(out[0].json.message, /https:\/\/host\.example\.ts\.net\/logs\/d\/orbi-logs/);
 }
 
 console.log('All Orbi WAN security alert analyzer tests passed!');

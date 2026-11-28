@@ -74,6 +74,8 @@ services:
     image: caddy:2.11.9
     container_name: n8n_caddy
     restart: always
+    environment:
+      - N8N_HOST=${N8N_HOST:?Set N8N_HOST in .env}
     ports:
       # Expose standard web ports
       - "80:80"
