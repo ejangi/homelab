@@ -35,6 +35,13 @@
         redir * /cloud/ 302
     }
 
+    handle /cloud/.well-known/carddav {
+        redir * /cloud/remote.php/dav/ 301
+    }
+    handle /cloud/.well-known/caldav {
+        redir * /cloud/remote.php/dav/ 301
+    }
+
     handle_path /cloud/* {
         reverse_proxy nextcloud:80
     }
