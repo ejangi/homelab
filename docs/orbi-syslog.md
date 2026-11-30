@@ -121,8 +121,11 @@ router-auth activity appears:
 
 - **Ignored noise:** Stale/out-of-state TCP packets (anything other than a bare
   `SYN`), late UDP return traffic from `SPT` `443`/`53`/`123`/`3478`/`3480`/`19302`
-  to ephemeral ports (`DPT >= 10000`), lone background packets, and `hostapd:`
-  Wi-Fi authentication lines.
+  to ephemeral ports (`DPT >= 10000`), configured packet-signature exclusions in
+  `Alert config` (`ignored_wan_packets`, currently suppressing orphaned work
+  WireGuard retries on `orbi-rbr20` `ORBI_WAN_INPUT` from `SRC=35.189.18.33`
+  `UDP` `SPT=51820` → `DPT=51820` without pinning `DST`, while leaving Loki logs
+  unchanged), lone background packets, and `hostapd:` Wi-Fi authentication lines.
 - **Alert triggers (configurable in the `Alert config` node):**
   - `ORBI_WAN_FORWARD`: `>= 1` unsolicited TCP `SYN` or service-port packet
     (`DPT < 10000`) aimed at a LAN host (IPv4 or IPv6).

@@ -12,6 +12,18 @@ const authResult = isPreview
   : incoming;
 
 const ignoredUdpSpts = new Set(cfg.ignored_udp_source_ports || [443, 53, 123, 3478, 3480, 19302]);
+const defaultIgnoredWanPackets = [
+  {
+    device: 'orbi-rbr20',
+    chain: 'ORBI_WAN_INPUT',
+    src: '35.189.18.33',
+    proto: 'UDP',
+    spt: 51820,
+    dpt: 51820,
+  },
+];
+const ignoredWanPackets = (Array.isArray(cfg.ignored_wan_packets) ? cfg.ignored_wan_packets : defaultIgnoredWanPackets)
+  .filter((rule) => rule && typeof rule === 'object');
 const servicePortMax = Number(cfg.service_port_max ?? 10000);
 const wanForwardMinPackets = Number(cfg.wan_forward_min_packets ?? 1);
 const portScanMinDistinctPorts = Number(cfg.port_scan_min_distinct_ports ?? 3);
@@ -81,6 +93,42 @@ function flattenStreams(lokiPayload) {
   return out;
 }
 
+function isIgnoredWanPacket(pkt) {
+  const device = String(pkt.device || '').trim().toLowerCase();
+  return ignoredWanPackets.some((rule) => {
+    let checked = false;
+    if (rule.device !== undefined && rule.device !== null && String(rule.device).trim() !== '') {
+      checked = true;
+      if (device !== String(rule.device).trim().toLowerCase()) return false;
+    }
+    if (rule.chain !== undefined && rule.chain !== null && String(rule.chain).trim() !== '') {
+      checked = true;
+      if (pkt.chain !== String(rule.chain).trim().toUpperCase()) return false;
+    }
+    if (rule.src !== undefined && rule.src !== null && String(rule.src).trim() !== '') {
+      checked = true;
+      if (pkt.src !== String(rule.src).trim().toLowerCase()) return false;
+    }
+    if (rule.dst !== undefined && rule.dst !== null && String(rule.dst).trim() !== '') {
+      checked = true;
+      if (pkt.dst !== String(rule.dst).trim().toLowerCase()) return false;
+    }
+    if (rule.proto !== undefined && rule.proto !== null && String(rule.proto).trim() !== '') {
+      checked = true;
+      if (pkt.proto !== String(rule.proto).trim().toUpperCase()) return false;
+    }
+    if (rule.spt !== undefined && rule.spt !== null && String(rule.spt).trim() !== '') {
+      checked = true;
+      if (pkt.spt === null || pkt.spt !== Number(rule.spt)) return false;
+    }
+    if (rule.dpt !== undefined && rule.dpt !== null && String(rule.dpt).trim() !== '') {
+      checked = true;
+      if (pkt.dpt === null || pkt.dpt !== Number(rule.dpt)) return false;
+    }
+    return checked;
+  });
+}
+
 function parseWanPacket(entry) {
   const raw = entry.raw;
   const mChain = raw.match(/\b(ORBI_WAN_INPUT|ORBI_WAN_FORWARD)\b/);
@@ -101,6 +149,10 @@ function parseWanPacket(entry) {
   const spt = mSpt ? Number(mSpt[1]) : null;
   const dpt = mDpt ? Number(mDpt[1]) : null;
   const isIpv6 = src.includes(':') || dst.includes(':');
+
+  if (isIgnoredWanPacket({ device: entry.device, chain, src, dst, proto, spt, dpt })) {
+    return null;
+  }
 
   // Filter benign stale/out-of-state packets so only unsolicited probes count.
   if (proto === 'TCP') {

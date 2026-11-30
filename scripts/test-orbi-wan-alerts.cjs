@@ -161,4 +161,127 @@ function runAnalyzer({ wanStreams = [], authStreams = [], config = defaultConfig
   assert.match(out[0].json.message, /https:\/\/host\.example\.ts\.net\/logs\/d\/orbi-logs/);
 }
 
+// 9. Benign orphaned work WireGuard retries (orbi-rbr20 ORBI_WAN_INPUT 35.189.18.33 UDP 51820->51820) are suppressed regardless of DST
+{
+  const makeWgBurst = ({
+    chain = 'ORBI_WAN_INPUT',
+    src = '35.189.18.33',
+    dst = '100.82.89.132',
+    proto = 'UDP',
+    spt = 51820,
+    dpt = 51820,
+    extra = 'LEN=156',
+    count = 75,
+  } = {}) =>
+    Array.from({ length: count }, (_, i) => {
+      const mm = String(Math.floor(i / 60)).padStart(2, '0');
+      const ss = String(i % 60).padStart(2, '0');
+      return `received=2026-11-29T14:${mm}:${ss}+10:00 sent=2026-11-29T14:${mm}:${ss}+10:00 raw=<4>Nov 29 14:${mm}:${ss} orbi-rbr20 kernel: [43746] ${chain} IN=wan OUT= MAC=08:36:c9:12:25:15:ea:04:fe:e3:40:29:08:00 SRC=${src} DST=${dst} LEN=176 TOS=0x00 PREC=0x00 TTL=55 ID=43746 PROTO=${proto} SPT=${spt} DPT=${dpt} ${extra}`;
+    });
+
+  // Exact signature with original and rotated CGNAT WAN IPs -> 0 alerts
+  assert.equal(
+    runAnalyzer({ wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ dst: '100.82.89.132' }))] }).length,
+    0,
+    'Expected orphaned work WireGuard retries on original DST to be suppressed'
+  );
+  assert.equal(
+    runAnalyzer({ wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ dst: '100.99.42.7' }))] }).length,
+    0,
+    'Expected orphaned work WireGuard retries on changed CGNAT DST to be suppressed'
+  );
+
+  // Explicit empty ignored_wan_packets disables the filter -> wan_burst alert fires
+  const disabledOut = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ count: 30 }))],
+    config: { ...defaultConfig, ignored_wan_packets: [] },
+  });
+  assert.equal(disabledOut.length, 1);
+  assert.equal(disabledOut[0].json.category, 'wan_burst');
+
+  // Empty/comment-only rule objects must not suppress alerts
+  const emptyRuleOut = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ count: 30 }))],
+    config: { ...defaultConfig, ignored_wan_packets: [{}, { comment: 'noop' }] },
+  });
+  assert.equal(emptyRuleOut.length, 1);
+  assert.equal(emptyRuleOut[0].json.category, 'wan_burst');
+
+  // Different source IP on UDP 51820->51820 must still alert
+  const otherSrcOut = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ src: '203.0.113.77', count: 26 }))],
+  });
+  assert.equal(otherSrcOut.length, 1);
+  assert.equal(otherSrcOut[0].json.category, 'wan_burst');
+
+  // Same source IP on different SPT must still alert
+  const otherSptOut = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ spt: 51821, count: 26 }))],
+  });
+  assert.equal(otherSptOut.length, 1);
+  assert.equal(otherSptOut[0].json.category, 'wan_burst');
+
+  // Same source IP on different DPT must still alert
+  const otherDptOut = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ dpt: 51821, count: 26 }))],
+  });
+  assert.equal(otherDptOut.length, 1);
+  assert.equal(otherDptOut[0].json.category, 'wan_burst');
+
+  // Same source IP on TCP 51820->51820 SYN must still alert
+  const tcpOut = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ proto: 'TCP', extra: 'SYN URGP=0', count: 26 }))],
+  });
+  assert.equal(tcpOut.length, 1);
+  assert.equal(tcpOut[0].json.category, 'wan_burst');
+
+  // Same source IP probing service port (e.g. TCP 22) alongside benign WireGuard retries must still alert
+  const mixedOut = runAnalyzer({
+    wanStreams: [
+      makeStream('orbi-rbr20', [
+        ...makeWgBurst({ count: 30 }),
+        'received=2026-11-29T14:05:01+10:00 sent=2026-11-29T14:05:01+10:00 raw=<4>Nov 29 14:05:01 orbi-rbr20 kernel: [1] ORBI_WAN_INPUT IN=wan OUT= SRC=35.189.18.33 DST=100.82.89.132 PROTO=TCP SPT=40001 DPT=22 SYN URGP=0',
+        'received=2026-11-29T14:05:02+10:00 sent=2026-11-29T14:05:02+10:00 raw=<4>Nov 29 14:05:02 orbi-rbr20 kernel: [2] ORBI_WAN_INPUT IN=wan OUT= SRC=35.189.18.33 DST=100.82.89.132 PROTO=TCP SPT=40002 DPT=22 SYN URGP=0',
+      ]),
+    ],
+  });
+  assert.equal(mixedOut.length, 1);
+  assert.equal(mixedOut[0].json.category, 'wan_service_probe');
+  assert.equal(mixedOut[0].json.event_count, 2);
+
+  // Same signature on ORBI_WAN_FORWARD must still alert
+  const forwardOut = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ chain: 'ORBI_WAN_FORWARD', count: 26 }))],
+  });
+  assert.equal(forwardOut.length, 1);
+  assert.equal(forwardOut[0].json.category, 'wan_forward');
+
+  // Same signature on a different device (orbi-rbs20) must still alert
+  const otherDeviceOut = runAnalyzer({
+    wanStreams: [makeStream('orbi-rbs20', makeWgBurst({ count: 26 }))],
+  });
+  assert.equal(otherDeviceOut.length, 1);
+  assert.equal(otherDeviceOut[0].json.category, 'wan_burst');
+
+  // Checked-in workflow JSON stays synchronized with analyze-wan-logs.js and Alert config
+  const workflow = JSON.parse(readFileSync('src/orbi-wan-alerts/orbi-wan-security-alerts-workflow.json', 'utf8'));
+  const analyzeNode = workflow.nodes.find((n) => n.name === 'Analyze WAN & auth events');
+  assert.equal(analyzeNode.parameters.jsCode.trim(), source.trim());
+  const configNode = workflow.nodes.find((n) => n.name === 'Alert config');
+  const workflowConfig = vm.runInNewContext(`(function(){\n${configNode.parameters.jsCode}\n})()`, {
+    $env: { N8N_HOST: 'example.ts.net' },
+    $input: { first: () => ({ json: {} }) },
+  })[0].json;
+  assert.equal(
+    runAnalyzer({ wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ dst: '100.88.1.5' }))], config: workflowConfig }).length,
+    0,
+    'Expected workflow Alert config to suppress orphaned work WireGuard burst'
+  );
+  assert.equal(
+    runAnalyzer({ wanStreams: [makeStream('orbi-rbr20', makeWgBurst({ src: '203.0.113.77', count: 26 }))], config: workflowConfig }).length,
+    1,
+    'Expected workflow Alert config to still alert on other UDP 51820 bursts'
+  );
+}
+
 console.log('All Orbi WAN security alert analyzer tests passed!');
