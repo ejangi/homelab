@@ -97,7 +97,7 @@ services:
 
   # POSTGRES SERVICE
   postgres:
-    image: postgres:15.20-alpine
+    image: postgres:17.12-alpine
     container_name: n8n_postgres
     restart: unless-stopped
     environment:
@@ -118,7 +118,7 @@ services:
 
   # POSTGRES BACKUP SERVICE
   postgres_backup:
-    image: postgres:15.20-alpine # Use the same image to ensure compatibility with pg_dump
+    image: postgres:17.12-alpine # Use the same image to ensure compatibility with pg_dump
     container_name: n8n_postgres_backup
     restart: unless-stopped
     environment:

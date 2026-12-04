@@ -69,3 +69,15 @@ Updated pinned container versions:
 - Local builds (`nextcloud` 35.0.3-apache, `matrix`, `matrix_store_backup`, `gnome-notifier`, `syslog-ng`) rebuilt with `--pull` to refresh upstream base layers.
 
 Post-upgrade verification confirmed all services up/healthy, n8n workflow/credential/data-table counts unchanged (19 / 1 / 16), and Nextcloud 35.0.3 reporting maintenance disabled with no DB upgrade pending.
+
+## PostgreSQL 15.20 → 17.12 upgrade — 2026-12-04
+
+Upgraded `postgres` and `postgres_backup` in `compose.yml` from `postgres:15.20-alpine` to `postgres:17.12-alpine` to satisfy `n8n:2.48.7` (which requires PostgreSQL 17+, with 16 on compatibility support) while staying within Nextcloud 35.0.3's supported range (PostgreSQL 14–18) and keeping the existing `/var/lib/postgresql/data` volume path.
+
+Stopped all database writers (`n8n`, `matrix`, `nextcloud`, `nextcloud-cron`, `nextcloud-variants`, `postgres_backup`), took a quiescent backup with PostgreSQL 17's `pg_dumpall --globals-only` and `pg_dump -Fc` to `backups/pre-upgrade-postgres-17-20261204/` (private, local, not committed, with `SHA256SUMS`), initialized PostgreSQL 17.12 in the existing `postgres_data` volume, restored roles (`n8n` and `oc_admin`), database grants, and the full dump preserving table ownership, and ran `ANALYZE`.
+
+Post-upgrade verification confirmed:
+- Exact pre/post row and object parity (20 workflows, 1 credential, 16 data tables, 7,763 executions, 548,619 AdGuard rows, 179,440 `oc_filecache` rows, 4 Matrix migrations; 274 `n8n`-owned and 181 `oc_admin`-owned tables). Database size compacted from 3,204 MB to 1,620 MB.
+- `n8n` started without the unsupported Postgres 15 warning and serves all 20 workflows via API.
+- `matrix` passed `/matrix/healthz`; `nextcloud` 35.0.3 passed `occ status`, `/cloud/status.php`, and `occ setupchecks` (`Database version: 17.12`); `nextcloud-cron` and `nextcloud-variants` ran cleanly.
+- `postgres_backup` completed its first PostgreSQL 17 dump (`backups/n8n_backup_20261204_072111.dump`).
