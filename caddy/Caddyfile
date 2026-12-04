@@ -69,13 +69,17 @@
 # This is the user-facing endpoint. The certificate is issued and renewed by
 # `tailscale cert`, so browsers and mobile apps trust it normally.
 {$N8N_HOST} {
-    tls /etc/caddy/tailscale-certs/cert.pem /etc/caddy/tailscale-certs/key.pem
+    tls /etc/caddy/tailscale-certs/cert.pem /etc/caddy/tailscale-certs/key.pem {
+        protocols tls1.3
+    }
     import service_routes
 }
 
 # Preserve the existing local Caddy endpoint without exposing its internal CA
 # certificate to remote clients.
 localhost:8080 {
-    tls internal
+    tls internal {
+        protocols tls1.3
+    }
     import service_routes
 }
