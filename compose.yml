@@ -92,6 +92,11 @@ services:
     depends_on:
       - n8n
       - matrix
+    # Resolve `helium` to the Docker host gateway so Caddy can proxy `/up/*` to
+    # the separate Helium Compose stack's published port 5173 without attaching
+    # that project to `n8n_backend` or coupling network lifecycles.
+    extra_hosts:
+      - "helium:host-gateway"
     networks:
       - n8n_backend
 

@@ -61,6 +61,11 @@
         reverse_proxy grafana:3000
     }
 
+    redir /up /up/ 308
+    handle /up/* {
+        reverse_proxy helium:5173
+    }
+
     handle {
         respond "Not found" 404
     }
