@@ -326,3 +326,34 @@ Run while uploads and library moves are idle: this is a sequential cleanup,
 not an atomic transaction across both files and concurrent clients. No schedule
 is installed. Deleted items follow Nextcloud's normal deletion/trash behavior;
 reported bytes describe removed copies, not guaranteed immediate disk recovery.
+
+### Repairing iOS upload timestamps
+
+The Nextcloud iOS client sends Apple Photos' `modificationDate` (or upload time)
+as `X-OC-Mtime`, which can put older photos at the top of the iOS Media tab and
+Files views sorted by modified time even when `creation_time` and EXIF capture
+dates are accurate. In addition, iOS compatibility re-exports of `.mov` videos
+can overwrite QuickTime `CreateDate` with the export time and strip
+`Keys:CreationDate`, causing Memories to place older videos at the top of the
+timeline.
+
+To audit and repair direct media uploads under `/Photos` (non-recursive, leaving
+`/Photos/iCloud Photos` untouched):
+
+```sh
+# Dry run first:
+python3 scripts/fix-nextcloud-ios-photo-timestamps.py
+
+# Apply repairs while uploads are idle:
+python3 scripts/fix-nextcloud-ios-photo-timestamps.py --apply
+```
+
+The script validates each file's `oc_filecache_extended.creation_time` against
+its `YY-MM-DD HH-MM-SS` filename (when present), aligns `mtime` via Nextcloud's
+Files API (`File::touch`), rewrites `Keys:CreationDate` and QuickTime
+`CreateDate`/`ModifyDate` atoms via `exiftool` for affected `.mov` files,
+rescans those videos in Nextcloud, and forces a per-file `occ memories:index`.
+Private JSONL audit logs are written under
+`~/.local/state/nextcloud-ios-timestamp-fix/`. On 6 December 2026, a full pass
+repaired 5,101 JPEG `mtime`s and 27 `.mov` QuickTime timestamps with zero
+errors; a follow-up dry run reported zero remaining candidates.
