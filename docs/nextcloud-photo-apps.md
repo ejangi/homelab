@@ -357,3 +357,54 @@ Private JSONL audit logs are written under
 `~/.local/state/nextcloud-ios-timestamp-fix/`. On 6 December 2026, a full pass
 repaired 5,101 JPEG `mtime`s and 27 `.mov` QuickTime timestamps with zero
 errors; a follow-up dry run reported zero remaining candidates.
+
+### Deduplicating iOS re-exported copies
+
+Duplicate Finder only matches exact byte-for-byte SHA-256 duplicates. When the
+Nextcloud iOS client uploads converted or re-encoded versions of photos already
+imported into `/Photos/iCloud Photos` (for example HEIC-to-JPEG conversions,
+recompressed JPEGs/PNGs, RAW previews, or compatibility/Slo-Mo `.mov` exports),
+those copies differ in file size and remain directly in `/Photos`.
+
+To audit and remove verified iOS re-exports directly under `/Photos`
+(non-recursive, always retaining `/Photos/iCloud Photos` untouched):
+
+```sh
+# Read-only dry run first:
+python3 scripts/dedupe-nextcloud-ios-reexports.py
+
+# Remove qualifying copies through Nextcloud (moves to Trash) while uploads are idle:
+python3 scripts/dedupe-nextcloud-ios-reexports.py --apply
+```
+
+The script never deletes files inside `/Photos/iCloud Photos`, files
+participating in `oc_photo_variants_pairs`, non-media files, post-snapshot
+captures, or any image whose target resolution exceeds the retained archive
+copy. Every candidate is verified against an owned local visible file in
+`/Photos/iCloud Photos` via one of:
+
+- `exact_sha256`: live equal size and SHA-256 hash (catches previously
+  acknowledged exact duplicates as well).
+- `visual_verified_time`: live 64-bit `dHash` (recomputed from Nextcloud
+  previews when `etag` changed) within Hamming distance `<= 6`, capture
+  timestamp within `±10s` (or exact timezone offset), aspect ratio within `3%`,
+  no conflicting camera numbers, and equal-or-higher keeper resolution.
+- `raw_preview_verified`: JPEG preview/thumbnail matching a `.CR2`/`.NEF`/`.DNG`
+  keeper by camera number, `±10s` timestamp, and `dHash <= 12`.
+- `visual_verified_num_relaxed_time`: panorama/shifted-EXIF image matching by
+  camera number, `±120s` timestamp, `dHash <= 4`, and aspect ratio within `3%`.
+- `video_verified_time_dur`, `video_verified_frame_dhash`, and
+  `live_video_verified`: `.mov` exports verified by timestamp + duration,
+  timestamp + camera number + resolution + first-frame `dHash <= 6` (for Slo-Mo
+  videos), or Live Photo companion still timestamp + `ffprobe` duration.
+
+Private JSONL audit logs are written under
+`~/.local/state/nextcloud-ios-reexport-dedupe/`. On 6 December 2026, two
+`--apply` passes removed 5,667 verified iOS re-exports (18.65 GB, plus 28
+Live Photo companion `.mov` files cleared alongside their deleted stills; the
+second pass picked up the 28 transiently locked Live Photo stills), leaving
+110 direct files in `/Photos` (5.86 GB: 35 post-snapshot captures, 48
+different crops/edits, 16 unmatched videos, 9 unmatched images, 1 flat-frame
+image, and `Readme.md`). A follow-up dry run confirmed 0 remaining eligible
+duplicates with 0 errors and all 30,307 files in `/Photos/iCloud Photos`
+untouched.
