@@ -282,6 +282,139 @@ function runAnalyzer({ wanStreams = [], authStreams = [], config = defaultConfig
     1,
     'Expected workflow Alert config to still alert on other UDP 51820 bursts'
   );
+
+  // 10. Tailscale peer-to-peer NAT traversal / WireGuard packets hitting expired router NAT ports (1024+)
+  const makeUdpLines = ({
+    device = 'orbi-rbr20',
+    chain = 'ORBI_WAN_INPUT',
+    iface = 'wan',
+    src = '100.104.18.165',
+    dst = '100.82.89.132',
+    proto = 'UDP',
+    extra = 'LEN=132',
+    pairs = [
+      [41641, 53312],
+      [41641, 1033],
+      [41641, 1033],
+      [41641, 1033],
+      [41641, 1033],
+    ],
+  } = {}) =>
+    makeStream(
+      device,
+      pairs.map(([spt, dpt], i) => {
+        const ss = String(i).padStart(2, '0');
+        return `received=2026-12-12T20:13:${ss}+10:00 sent=2026-12-12T20:13:${ss}+10:00 raw=<4>Dec 12 20:13:${ss} ${device} kernel: [426025] ${chain} IN=${iface} OUT= SRC=${src} DST=${dst} LEN=152 PROTO=${proto} SPT=${spt} DPT=${dpt} ${extra}`;
+      })
+    );
+
+  // Exact recurring alert from laptop-nix (100.104.18.165, SPT=41641 -> DPT=1033, 53312) -> 0 alerts
+  assert.equal(
+    runAnalyzer({ wanStreams: [makeUdpLines()], config: workflowConfig }).length,
+    0,
+    'Expected recurring Tailscale SPT=41641 -> DPT=1033/53312 alert to be suppressed'
+  );
+
+  // Tailscale SPT=41641 -> unprivileged NAT port from any other IP (IPv4 or IPv6) -> 0 alerts
+  assert.equal(
+    runAnalyzer({
+      wanStreams: [makeUdpLines({ src: '198.51.100.88', pairs: [[41641, 1027], [41641, 1028], [41641, 1032]] })],
+      config: workflowConfig,
+    }).length,
+    0,
+    'Expected Tailscale SPT=41641 to unprivileged NAT ports from any IPv4 source to be suppressed'
+  );
+  assert.equal(
+    runAnalyzer({
+      wanStreams: [makeUdpLines({ iface: 'wan6', src: '2001:db8:peer::1', dst: '2001:8004:4562:48c0::1', pairs: [[41641, 1033], [41641, 1033]] })],
+      config: workflowConfig,
+    }).length,
+    0,
+    'Expected Tailscale SPT=41641 to unprivileged NAT ports over IPv6 to be suppressed'
+  );
+
+  // NAT-remapped Tailscale UDP from laptop-nix/imogen holiday endpoint 100.104.18.165 (e.g. SPT=1033 -> DPT=1032) -> 0 alerts
+  assert.equal(
+    runAnalyzer({
+      wanStreams: [
+        makeUdpLines({
+          src: '100.104.18.165',
+          pairs: [
+            [41641, 1032],
+            [20948, 53312],
+            [1033, 1032],
+            [1033, 1032],
+            [1033, 1032],
+          ],
+        }),
+      ],
+      config: workflowConfig,
+    }).length,
+    0,
+    'Expected NAT-remapped UDP from 100.104.18.165 to unprivileged NAT ports to be suppressed'
+  );
+
+  // Safety: SPT=41641 probing privileged UDP port (< 1024, e.g. 53 or 1023) MUST still alert
+  const privUdpOut = runAnalyzer({
+    wanStreams: [makeUdpLines({ src: '198.51.100.88', pairs: [[41641, 53], [41641, 53]] })],
+    config: workflowConfig,
+  });
+  assert.equal(privUdpOut.length, 1);
+  assert.equal(privUdpOut[0].json.category, 'wan_service_probe');
+
+  const boundaryUdpOut = runAnalyzer({
+    wanStreams: [makeUdpLines({ src: '100.104.18.165', pairs: [[41641, 1023], [41641, 1023]] })],
+    config: workflowConfig,
+  });
+  assert.equal(boundaryUdpOut.length, 1);
+  assert.equal(boundaryUdpOut[0].json.category, 'wan_service_probe');
+
+  // Safety: TCP SYN from SPT=41641 or from 100.104.18.165 MUST still alert
+  const tsTcpOut = runAnalyzer({
+    wanStreams: [makeUdpLines({ src: '100.104.18.165', proto: 'TCP', extra: 'SYN URGP=0', pairs: [[41641, 1033], [41641, 1033]] })],
+    config: workflowConfig,
+  });
+  assert.equal(tsTcpOut.length, 1);
+  assert.equal(tsTcpOut[0].json.category, 'wan_service_probe');
+
+  // Safety: ORBI_WAN_FORWARD from SPT=41641 or 100.104.18.165 MUST still alert
+  const tsForwardOut = runAnalyzer({
+    wanStreams: [makeUdpLines({ chain: 'ORBI_WAN_FORWARD', pairs: [[41641, 1033]] })],
+    config: workflowConfig,
+  });
+  assert.equal(tsForwardOut.length, 1);
+  assert.equal(tsForwardOut[0].json.category, 'wan_forward');
+
+  // Safety: other source IP sending non-41641 UDP to DPT=1032 MUST still alert
+  const otherSrcLowUdpOut = runAnalyzer({
+    wanStreams: [makeUdpLines({ src: '203.0.113.55', pairs: [[1033, 1032], [1033, 1032]] })],
+    config: workflowConfig,
+  });
+  assert.equal(otherSrcLowUdpOut.length, 1);
+  assert.equal(otherSrcLowUdpOut[0].json.category, 'wan_service_probe');
+
+  // Safety: dpt_max bounds and invalid non-numeric dpt_min/dpt_max do not over-suppress
+  assert.equal(
+    runAnalyzer({
+      wanStreams: [makeUdpLines({ src: '203.0.113.55', pairs: [[50000, 1032], [50000, 1032]] })],
+      config: { ...defaultConfig, ignored_wan_packets: [{ proto: 'UDP', dpt_min: 1024, dpt_max: 1050 }] },
+    }).length,
+    0
+  );
+  assert.equal(
+    runAnalyzer({
+      wanStreams: [makeUdpLines({ src: '203.0.113.55', pairs: [[50000, 1051], [50000, 1051]] })],
+      config: { ...defaultConfig, ignored_wan_packets: [{ proto: 'UDP', dpt_min: 1024, dpt_max: 1050 }] },
+    }).length,
+    1
+  );
+  assert.equal(
+    runAnalyzer({
+      wanStreams: [makeUdpLines({ src: '203.0.113.55', pairs: [[50000, 1032], [50000, 1032]] })],
+      config: { ...defaultConfig, ignored_wan_packets: [{ proto: 'UDP', dpt_min: 'not-a-port' }] },
+    }).length,
+    1
+  );
 }
 
 console.log('All Orbi WAN security alert analyzer tests passed!');

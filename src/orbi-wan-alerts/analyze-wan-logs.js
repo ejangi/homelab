@@ -21,6 +21,20 @@ const defaultIgnoredWanPackets = [
     spt: 51820,
     dpt: 51820,
   },
+  {
+    device: 'orbi-rbr20',
+    chain: 'ORBI_WAN_INPUT',
+    proto: 'UDP',
+    spt: 41641,
+    dpt_min: 1024,
+  },
+  {
+    device: 'orbi-rbr20',
+    chain: 'ORBI_WAN_INPUT',
+    src: '100.104.18.165',
+    proto: 'UDP',
+    dpt_min: 1024,
+  },
 ];
 const ignoredWanPackets = (Array.isArray(cfg.ignored_wan_packets) ? cfg.ignored_wan_packets : defaultIgnoredWanPackets)
   .filter((rule) => rule && typeof rule === 'object');
@@ -119,11 +133,23 @@ function isIgnoredWanPacket(pkt) {
     }
     if (rule.spt !== undefined && rule.spt !== null && String(rule.spt).trim() !== '') {
       checked = true;
-      if (pkt.spt === null || pkt.spt !== Number(rule.spt)) return false;
+      const expectedSpt = Number(rule.spt);
+      if (pkt.spt === null || !Number.isFinite(expectedSpt) || pkt.spt !== expectedSpt) return false;
     }
     if (rule.dpt !== undefined && rule.dpt !== null && String(rule.dpt).trim() !== '') {
       checked = true;
-      if (pkt.dpt === null || pkt.dpt !== Number(rule.dpt)) return false;
+      const expectedDpt = Number(rule.dpt);
+      if (pkt.dpt === null || !Number.isFinite(expectedDpt) || pkt.dpt !== expectedDpt) return false;
+    }
+    if (rule.dpt_min !== undefined && rule.dpt_min !== null && String(rule.dpt_min).trim() !== '') {
+      checked = true;
+      const minDpt = Number(rule.dpt_min);
+      if (pkt.dpt === null || !Number.isFinite(minDpt) || pkt.dpt < minDpt) return false;
+    }
+    if (rule.dpt_max !== undefined && rule.dpt_max !== null && String(rule.dpt_max).trim() !== '') {
+      checked = true;
+      const maxDpt = Number(rule.dpt_max);
+      if (pkt.dpt === null || !Number.isFinite(maxDpt) || pkt.dpt > maxDpt) return false;
     }
     return checked;
   });
