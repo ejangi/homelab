@@ -66,6 +66,16 @@
         reverse_proxy helium:5173
     }
 
+    # Penpot 2.20+ serves natively under PENPOT_PUBLIC_URI (/design/).
+    # Forward the subpath unchanged so Penpot's frontend Nginx rewrites it.
+    handle /design {
+        redir * /design/ 302
+    }
+
+    handle /design/* {
+        reverse_proxy penpot-frontend:8080
+    }
+
     handle {
         respond "Not found" 404
     }

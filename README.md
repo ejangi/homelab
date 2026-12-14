@@ -99,6 +99,28 @@ See [Orbi syslog receiver](docs/orbi-syslog.md) for the LAN TCP endpoint,
 UFW rules, retention, router verification commands, Grafana search at `/logs/`,
 and the **Orbi WAN security alerts** n8n workflow (`src/orbi-wan-alerts/`).
 
+## Penpot
+
+Open `https://${N8N_HOST}/design/` (using `N8N_HOST` from `.env`) with Tailscale
+connected. Penpot 2.20.0 runs natively under the `/design/` subpath via
+`PENPOT_PUBLIC_URI`, with Caddy forwarding `/design/*` unchanged to
+`penpot-frontend:8080`.
+
+Penpot reuses the existing `postgres` container (`postgres:17.12-alpine`) via a
+dedicated `penpot` role and `penpot` database (kept separate from `n8n` to avoid
+table and migration collisions), paired with `penpot-valkey` for WebSocket
+notifications and export jobs. Secrets (`PENPOT_SECRET_KEY` and
+`PENPOT_DATABASE_PASSWORD`) live in the local `.env`.
+
+`penpot_postgres_backup` writes daily `pg_dump -Fc` backups to
+`backups/penpot_backup_*.dump` using `scripts/backup.sh` with 30-day retention.
+Uploaded design assets are stored in the `penpot_assets` Docker volume (separate
+from the database dump). Email verification and SMTP are disabled for private
+Tailscale use, while password login, registration, secure session cookies,
+admin-console, and MCP are enabled; switch `enable-registration` to
+`disable-registration` in `compose.yml` after creating accounts if you want to
+lock down sign-ups.
+
 THE ICONIC adidas crossbody and messenger alerts: [setup and behavior](docs/iconic-adidas-bags.md).
 
 - [OpenAI meeting news alerts](docs/openai-meeting-news.md) monitor the official OpenAI News feed for meeting, recording and transcription updates.
