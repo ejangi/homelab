@@ -93,6 +93,14 @@ BleepingComputer RSS feed every hour, records each delivered article in the
 Matrix Sender. Each message links the title to the article and includes its
 categories and description.
 
+## The Hacker News article alerts
+
+The [src/thehackernews/](src/thehackernews/) workflow reads The Hacker News RSS
+feed (`https://feeds.feedburner.com/TheHackersNews`) every hour, records each
+delivered article in the `The Hacker News Articles` n8n data table, and sends
+new articles through Matrix Sender. Each message links the title to the article
+and includes its description (and categories when present).
+
 ## Orbi syslog
 
 See [Orbi syslog receiver](docs/orbi-syslog.md) for the LAN TCP endpoint,
