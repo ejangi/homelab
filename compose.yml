@@ -18,7 +18,7 @@ x-penpot-database: &penpot-database
 services:
   # N8N SERVICE
   n8n:
-    image: n8nio/n8n:2.48.7
+    image: n8nio/n8n:2.50.14
     container_name: n8n
     restart: unless-stopped
     sysctls:
@@ -75,7 +75,7 @@ services:
   # pages that publish their download metadata only after client-side rendering.
   # n8n calls it over the existing backend network; no browser port is exposed.
   browserless:
-    image: ghcr.io/browserless/chromium:v2.64.2
+    image: ghcr.io/browserless/chromium:v2.66.0
     container_name: n8n_browserless
     restart: unless-stopped
     environment:
@@ -268,7 +268,7 @@ services:
       - n8n_backend
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.4.0
     restart: unless-stopped
     environment:
       GF_SERVER_ROOT_URL: https://${N8N_HOST}/logs/
@@ -285,7 +285,7 @@ services:
     networks: [n8n_backend]
 
   loki:
-    image: grafana/loki:3.7.10
+    image: grafana/loki:3.7.11
     restart: unless-stopped
     command: ["-config.file=/etc/loki/config.yml"]
     volumes:
@@ -294,7 +294,7 @@ services:
     networks: [n8n_backend]
 
   alloy:
-    image: grafana/alloy:v1.22.0
+    image: grafana/alloy:v1.23.0
     restart: unless-stopped
     # Router log files are root-owned, mode 0640; mount them read-only.
     user: "0:0"
@@ -320,40 +320,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-  # Explicitly started, restartable one-way photo archive. Private files and
-  # manifests stay outside git and outside Nextcloud until the import step.
-  icloud-photos-download:
-    profiles: ["photo-import"]
-    build: ./src/icloud-photos-download
-    user: "1000:1000"
-    init: true
-    restart: unless-stopped
-    stop_grace_period: 45s
-    environment:
-      RCLONE_CONFIG: /config/rclone/rclone.conf
-      ICLOUD_PHOTOS_REMOTE: ${ICLOUD_PHOTOS_REMOTE:-iclouddrive:}
-      ICLOUD_IMPORT_ENABLED: "true"
-      TZ: Australia/Brisbane
-    volumes:
-      - type: bind
-        source: ${ICLOUD_PHOTOS_ARCHIVE_DIR:-/mnt/storage/icloud-photos-download}
-        target: /archive
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${RCLONE_CONFIG_DIR:-/home/ejangi/.config/rclone}
-        target: /config/rclone
-        bind:
-          create_host_path: false
-      - ./scripts/icloud-photos-download.py:/worker/icloud-photos-download.py:ro
-    mem_limit: 2g
-    cpus: 2
-    logging:
-      options:
-        max-size: "10m"
-        max-file: "3"
-    networks: [n8n_backend]
 
   icloud-photos-import:
     profiles: ["photo-import"]
@@ -400,7 +366,7 @@ services:
   # Ephemeral distributed cache for Nextcloud and Memories. No host port or
   # persistence: photos, indexes and face data remain in files/Postgres.
   nextcloud-redis:
-    image: redis:8.10-alpine
+    image: redis:8.12-alpine
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:

@@ -81,3 +81,23 @@ Post-upgrade verification confirmed:
 - `n8n` started without the unsupported Postgres 15 warning and serves all 20 workflows via API.
 - `matrix` passed `/matrix/healthz`; `nextcloud` 35.0.3 passed `occ status`, `/cloud/status.php`, and `occ setupchecks` (`Database version: 17.12`); `nextcloud-cron` and `nextcloud-variants` ran cleanly.
 - `postgres_backup` completed its first PostgreSQL 17 dump (`backups/n8n_backup_20261204_072111.dump`).
+
+## Stack update & `icloud-photos-download` removal — 2026-12-17
+
+Removed the `icloud-photos-download` service from `compose.yml` along with `src/icloud-photos-download/Dockerfile` and its stopped container now that the one-way iCloud photo archive download is complete.
+
+Pre-upgrade backups: `backups/n8n_backup_20261217_005210.dump`, `backups/penpot_backup_20261217_005243.dump`, and `backups/matrix_store_backup_20261217_005243.tar.gz`.
+
+Updated pinned container versions and base images:
+- `n8nio/n8n`: `2.48.7` → `2.50.14` (latest 2.x; fixes CVE-2026-154447, CVE-2026-154448, CVE-2026-154440, GHSA-w6f8-8qh4-h3j4, and 5 medium GHSAs; kept off one-way `3.x`)
+- `ghcr.io/browserless/chromium`: `v2.64.2` → `v2.66.0`
+- `grafana/grafana`: `13.3.1` → `13.4.0` (fixes CVE-2026-107561, CVE-2026-88965, CVE-2026-88960, CVE-2026-111006)
+- `grafana/loki`: `3.7.10` → `3.7.11` (containerd v2.2.10 security bump)
+- `grafana/alloy`: `v1.22.0` → `v1.23.0` (`x/crypto` v0.59.0 and `otel/sdk/log` v1.47.0 security bumps)
+- `redis`: `8.10-alpine` (`8.10.3`) → `8.12-alpine` (`8.12.2`, includes Dec 2026 ACL security fix)
+- `nextcloud` (`src/nextcloud/Dockerfile`): `35.0.3-apache` → `35.0.4-apache`
+- `matrix_store_backup` & `matrix_store_restore` (`src/matrix-backup/Dockerfile`): `alpine:3.21` (EOL) → `alpine:3.25` (`3.25.1`, SQLite `3.54.1`)
+- `matrix` (`src/matrix/Dockerfile`, `src/matrix/Cargo.lock`): `rust:1.93-bookworm` → `rust:1.99-bookworm`, ran `cargo update` (10/10 unit tests passing), rebuilt with `--pull`
+- `gnome-notifier` (`src/gnome-notifier/Dockerfile`): `python:3.13-slim-bookworm` → `python:3.14-slim-trixie` (`3.14.11`, Debian `13.8`)
+- `syslog-ng` (`src/syslog-ng/Dockerfile`): rebuilt with `--pull` on `debian:bookworm-slim`
+- `postgres` / `postgres_backup` / `penpot_postgres_backup` (`postgres:17.12-alpine`, Alpine `3.25.1`) and `caddy` (`caddy:2.11.9`): re-pulled refreshed Docker Hub digests and recreated containers. `penpot-valkey` (`8.1.13`) and `penpotapp/*` (`2.20.0`) were already at latest digests.
