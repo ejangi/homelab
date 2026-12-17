@@ -18,7 +18,7 @@ x-penpot-database: &penpot-database
 services:
   # N8N SERVICE
   n8n:
-    image: n8nio/n8n:2.50.14
+    image: n8nio/n8n:3.6.5
     container_name: n8n
     restart: unless-stopped
     sysctls:
@@ -37,19 +37,23 @@ services:
       # Network/Host Settings - UPDATED FOR CADDY/HTTPS
       - N8N_LISTEN_ADDRESS=${N8N_LISTEN_ADDRESS}
       - N8N_PATH=${N8N_PATH}
-      # The WEBHOOK_URL must be HTTPS now that Caddy handles security
-      - WEBHOOK_URL=${WEBHOOK_URL}
+      # The N8N_WEBHOOK_URL must be HTTPS now that Caddy handles security
+      - N8N_WEBHOOK_URL=${WEBHOOK_URL}
       - N8N_HOST=${N8N_HOST}
       # CRITICAL: Change N8N_PROTOCOL to https
       - N8N_PROTOCOL=${N8N_PROTOCOL}
+      # Caddy sits directly in front of n8n (1 proxy hop)
+      - N8N_PROXY_HOPS=1
       # Security & Timezone
-      - N8N_BASIC_AUTH_ACTIVE=${N8N_BASIC_AUTH_ACTIVE}
-      - N8N_BASIC_AUTH_USER=${N8N_BASIC_AUTH_USER}
-      - N8N_BASIC_AUTH_PASSWORD=${N8N_BASIC_AUTH_PASSWORD}
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
       # Required by the Matrix Sender workflow, whose documented contract uses
       # environment-backed Matrix Service URL and API-key expressions.
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      # External task runners (isolated Code node execution)
+      - N8N_RUNNERS_MODE=external
+      - N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0
+      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN:?Set N8N_RUNNERS_AUTH_TOKEN in .env}
+      - N8N_RUNNERS_TASK_TIMEOUT=300
       # Seven days of DNS query logs share this allowance with other data tables.
       - N8N_DATA_TABLES_MAX_SIZE_BYTES=${N8N_DATA_TABLES_MAX_SIZE_BYTES:-5368709120}
       # Internal Matrix notification service
@@ -68,6 +72,21 @@ services:
       - n8n_data:/home/node/.n8n
     depends_on:
       - postgres
+    networks:
+      - n8n_backend
+
+  # Isolated external task runner sidecar for n8n Code nodes (version must match n8n)
+  n8n-runners:
+    image: n8nio/runners:3.6.5
+    container_name: n8n_runners
+    restart: unless-stopped
+    environment:
+      - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN:?Set N8N_RUNNERS_AUTH_TOKEN in .env}
+      - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679
+      - N8N_RUNNERS_TASK_TIMEOUT=300
+      - TZ=${TZ}
+    depends_on:
+      - n8n
     networks:
       - n8n_backend
 

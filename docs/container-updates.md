@@ -101,3 +101,14 @@ Updated pinned container versions and base images:
 - `gnome-notifier` (`src/gnome-notifier/Dockerfile`): `python:3.13-slim-bookworm` → `python:3.14-slim-trixie` (`3.14.11`, Debian `13.8`)
 - `syslog-ng` (`src/syslog-ng/Dockerfile`): rebuilt with `--pull` on `debian:bookworm-slim`
 - `postgres` / `postgres_backup` / `penpot_postgres_backup` (`postgres:17.12-alpine`, Alpine `3.25.1`) and `caddy` (`caddy:2.11.9`): re-pulled refreshed Docker Hub digests and recreated containers. `penpot-valkey` (`8.1.13`) and `penpotapp/*` (`2.20.0`) were already at latest digests.
+
+## n8n 2.50.14 → 3.6.5 upgrade & external task runners — 2026-12-17
+
+Stopped `n8n` and took a quiescent pre-v3 PostgreSQL backup (`backups/n8n_backup_20261217_012632.dump`) before performing the one-way 3.x database migration.
+
+Updated `compose.yml`:
+- Upgraded `n8nio/n8n`: `2.50.14` → `3.6.5`.
+- Added the `n8n-runners` sidecar (`n8nio/runners:3.6.5`) in external task-runner mode (`N8N_RUNNERS_MODE=external`, `N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0`, `N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679`, `N8N_RUNNERS_AUTH_TOKEN` in `.env`, and `N8N_RUNNERS_TASK_TIMEOUT=300` on both containers).
+- Replaced deprecated `WEBHOOK_URL` with `N8N_WEBHOOK_URL=${WEBHOOK_URL}`, added `N8N_PROXY_HOPS=1` for Caddy, and removed obsolete `N8N_BASIC_AUTH_*` variables.
+
+Post-upgrade verification confirmed all migrations succeeded with zero deprecation or proxy warnings, both external runners (`launcher-javascript` and `launcher-python`) registered with the broker, `/healthz` returned `{"status":"ok"}`, and all 21 workflows (20 active) remained intact.
