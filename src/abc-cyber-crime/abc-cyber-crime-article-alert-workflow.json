@@ -1,5 +1,5 @@
 {
-  "name": "ABC News Cyber Crime article alerts",
+  "name": "ABC News Cyber Crime & Security article alerts",
   "nodes": [
     {
       "parameters": {
@@ -17,7 +17,7 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
-        -920,
+        -1160,
         0
       ]
     },
@@ -30,7 +30,7 @@
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.2,
       "position": [
-        -920,
+        -1160,
         180
       ]
     },
@@ -46,16 +46,45 @@
       "type": "n8n-nodes-base.rssFeedRead",
       "typeVersion": 1,
       "position": [
-        -680,
+        -900,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.abc.net.au/news/feed/104475720/rss.xml",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "b7c4e812-3f9a-4d62-8e15-9a2c4f7b1d89",
+      "name": "Fetch ABC News Cyber Security RSS feed",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [
+        -900,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "c3d9a154-7e2b-4f80-b416-5e8d1a3c9f90",
+      "name": "Combine ABC News feeds",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        -660,
         0
       ]
     },
     {
       "parameters": {
-        "jsCode": "function decodeEntities(value) {\n  const named = { amp: '&', apos: \"'\", gt: '>', lt: '<', nbsp: ' ', quot: '\"' };\n  return value.replace(/&(#x[0-9a-f]+|#\\d+|[a-z]+);/gi, (entity, reference) => {\n    const lower = reference.toLowerCase();\n    if (lower[0] !== '#') return named[lower] ?? entity;\n    const codePoint = lower.startsWith('#x') ? Number.parseInt(lower.slice(2), 16) : Number.parseInt(lower.slice(1), 10);\n    try { return String.fromCodePoint(codePoint); } catch { return entity; }\n  });\n}\n\nfunction toPlainText(value) {\n  return decodeEntities(value.replace(/<script[\\s\\S]*?<\\/script>|<style[\\s\\S]*?<\\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim());\n}\n\nfunction escapeMarkdown(value) { return value.replace(/([\\\\`*_{}[\\]<>])/g, '\\\\$1'); }\n\nfunction compact(value, maxLength) { return value.length <= maxLength ? value : `${value.slice(0, maxLength - 1).trimEnd()}…`; }\n\nfunction requestIdFor(value) {\n  let hash = 5381;\n  for (const character of value) hash = ((hash << 5) + hash) ^ character.charCodeAt(0);\n  return `abc-cyber-crime-${(hash >>> 0).toString(36)}`;\n}\n\nfunction linkTarget(url) { return url.replace(/\\s/g, '%20').replace(/\\(/g, '%28').replace(/\\)/g, '%29'); }\n\nconst articles = $input.all().flatMap((item) => {\n  const article = item.json;\n  const articleUrl = String(article.link ?? '').trim();\n  const rawGuid = typeof article.guid === 'string' ? article.guid : (typeof article.guid?._ === 'string' ? article.guid._ : '');\n  const articleId = (rawGuid || articleUrl).trim();\n  const title = toPlainText(String(article.title ?? ''));\n  if (!articleId || !title) return [];\n\n  if (!/^https:\\/\\/www\\.abc\\.net\\.au\\/news\\//.test(articleUrl)) return [];\n\n  const description = compact(toPlainText(String(article.contentSnippet ?? article.content ?? article.description ?? '')), 700);\n  const categories = [...new Set((Array.isArray(article.categories) ? article.categories : []).map((category) => toPlainText(String(typeof category === 'string' ? category : (category?._ ?? '')))).filter(Boolean))];\n\n  const published = new Date(article.isoDate ?? article.pubDate ?? '');\n  const publishedAt = Number.isNaN(published.valueOf()) ? null : published.toISOString();\n\n  return [{\n    json: {\n      article_id: articleId,\n      title,\n      categories: categories.join(', '),\n      description,\n      article_url: articleUrl,\n      published_at: publishedAt,\n      first_seen_at: new Date().toISOString(),\n      message: [\n        `📰 **[${escapeMarkdown(title)}](${linkTarget(articleUrl)})**`,\n        categories.length ? `🏷️ ${categories.map(escapeMarkdown).join(' · ')}` : null,\n        description ? escapeMarkdown(description) : null,\n      ].filter((line) => line !== null).join('\\n\\n'),\n      matrix_request_id: requestIdFor(articleId),\n    },\n  }];\n});\n\n// Deliver oldest first so Matrix shows articles in publication order.\nreturn articles.sort((a, b) => String(a.json.published_at ?? '').localeCompare(String(b.json.published_at ?? '')));"
+        "jsCode": "function decodeEntities(value) {\n  const named = { amp: '&', apos: \"'\", gt: '>', lt: '<', nbsp: ' ', quot: '\"' };\n  return value.replace(/&(#x[0-9a-f]+|#\\d+|[a-z]+);/gi, (entity, reference) => {\n    const lower = reference.toLowerCase();\n    if (lower[0] !== '#') return named[lower] ?? entity;\n    const codePoint = lower.startsWith('#x') ? Number.parseInt(lower.slice(2), 16) : Number.parseInt(lower.slice(1), 10);\n    try { return String.fromCodePoint(codePoint); } catch { return entity; }\n  });\n}\n\nfunction toPlainText(value) {\n  return decodeEntities(value.replace(/<script[\\s\\S]*?<\\/script>|<style[\\s\\S]*?<\\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim());\n}\n\nfunction escapeMarkdown(value) { return value.replace(/([\\\\`*_{}[\\]<>])/g, '\\\\$1'); }\n\nfunction compact(value, maxLength) { return value.length <= maxLength ? value : `${value.slice(0, maxLength - 1).trimEnd()}…`; }\n\nfunction requestIdFor(value) {\n  let hash = 5381;\n  for (const character of value) hash = ((hash << 5) + hash) ^ character.charCodeAt(0);\n  return `abc-cyber-crime-${(hash >>> 0).toString(36)}`;\n}\n\nfunction linkTarget(url) { return url.replace(/\\s/g, '%20').replace(/\\(/g, '%28').replace(/\\)/g, '%29'); }\n\nconst byId = new Map();\n\nfor (const item of $input.all()) {\n  const article = item.json;\n  const articleUrl = String(article.link ?? '').trim();\n  const rawGuid = typeof article.guid === 'string' ? article.guid : (typeof article.guid?._ === 'string' ? article.guid._ : '');\n  const articleId = (rawGuid || articleUrl).trim();\n  const title = toPlainText(String(article.title ?? ''));\n  if (!articleId || !title) continue;\n\n  if (!/^https:\\/\\/www\\.abc\\.net\\.au\\/news\\//.test(articleUrl)) continue;\n\n  const description = compact(toPlainText(String(article.contentSnippet ?? article.content ?? article.description ?? '')), 700);\n  const categories = [...new Set((Array.isArray(article.categories) ? article.categories : []).map((category) => toPlainText(String(typeof category === 'string' ? category : (category?._ ?? '')))).filter(Boolean))];\n\n  const published = new Date(article.isoDate ?? article.pubDate ?? '');\n  const publishedAt = Number.isNaN(published.valueOf()) ? null : published.toISOString();\n\n  const existing = byId.get(articleId);\n  if (existing) {\n    for (const category of categories) {\n      if (!existing.categoriesList.includes(category)) existing.categoriesList.push(category);\n    }\n    if (!existing.description && description) existing.description = description;\n    if (!existing.published_at && publishedAt) existing.published_at = publishedAt;\n    continue;\n  }\n\n  byId.set(articleId, {\n    article_id: articleId,\n    title,\n    categoriesList: categories,\n    description,\n    article_url: articleUrl,\n    published_at: publishedAt,\n    first_seen_at: new Date().toISOString(),\n    matrix_request_id: requestIdFor(articleId),\n  });\n}\n\nconst articles = [...byId.values()].map((entry) => {\n  const { categoriesList, ...rest } = entry;\n  return {\n    json: {\n      ...rest,\n      categories: categoriesList.join(', '),\n      message: [\n        `📰 **[${escapeMarkdown(entry.title)}](${linkTarget(entry.article_url)})**`,\n        categoriesList.length ? `🏷️ ${categoriesList.map(escapeMarkdown).join(' · ')}` : null,\n        entry.description ? escapeMarkdown(entry.description) : null,\n      ].filter((line) => line !== null).join('\\n\\n'),\n    },\n  };\n});\n\n// Deliver oldest first so Matrix shows articles in publication order.\nreturn articles.sort((a, b) => String(a.json.published_at ?? '').localeCompare(String(b.json.published_at ?? '')));"
       },
       "id": "7b2e9d41-4f8a-4c16-b537-8d1a6f9e3c34",
-      "name": "Prepare ABC News Cyber Crime articles",
+      "name": "Prepare ABC News Cyber articles",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -85,7 +114,7 @@
         }
       },
       "id": "2f6c4a83-9e1b-4d58-8c49-1b7d5e2a8f45",
-      "name": "Only new ABC News Cyber Crime articles",
+      "name": "Only new ABC News Cyber articles",
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
@@ -193,10 +222,10 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const article = $('Prepare ABC News Cyber Crime articles').item.json;\nreturn { json: { article_id: article.article_id, title: article.title, categories: article.categories, description: article.description, article_url: article.article_url, published_at: article.published_at, first_seen_at: article.first_seen_at, matrix_event_id: $json.event_id ?? null } };"
+        "jsCode": "const article = $('Prepare ABC News Cyber articles').item.json;\nreturn { json: { article_id: article.article_id, title: article.title, categories: article.categories, description: article.description, article_url: article.article_url, published_at: article.published_at, first_seen_at: article.first_seen_at, matrix_event_id: $json.event_id ?? null } };"
       },
       "id": "4e9b7c12-3d5f-4a84-a172-9e3c6f1b4d67",
-      "name": "Prepare seen ABC News Cyber Crime article record",
+      "name": "Prepare seen ABC News Cyber article record",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -295,7 +324,7 @@
         "options": {}
       },
       "id": "6a3d5f89-2b4c-4f07-b283-5d9e1a4c7f78",
-      "name": "Record seen ABC News Cyber Crime article",
+      "name": "Record seen ABC News Cyber article",
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
@@ -312,6 +341,11 @@
             "node": "Fetch ABC News Cyber Crime RSS feed",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "Fetch ABC News Cyber Security RSS feed",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -323,6 +357,11 @@
             "node": "Fetch ABC News Cyber Crime RSS feed",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "Fetch ABC News Cyber Security RSS feed",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -331,25 +370,47 @@
       "main": [
         [
           {
-            "node": "Prepare ABC News Cyber Crime articles",
+            "node": "Combine ABC News feeds",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Prepare ABC News Cyber Crime articles": {
+    "Fetch ABC News Cyber Security RSS feed": {
       "main": [
         [
           {
-            "node": "Only new ABC News Cyber Crime articles",
+            "node": "Combine ABC News feeds",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine ABC News feeds": {
+      "main": [
+        [
+          {
+            "node": "Prepare ABC News Cyber articles",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Only new ABC News Cyber Crime articles": {
+    "Prepare ABC News Cyber articles": {
+      "main": [
+        [
+          {
+            "node": "Only new ABC News Cyber articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new ABC News Cyber articles": {
       "main": [
         [
           {
@@ -364,18 +425,18 @@
       "main": [
         [
           {
-            "node": "Prepare seen ABC News Cyber Crime article record",
+            "node": "Prepare seen ABC News Cyber article record",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Prepare seen ABC News Cyber Crime article record": {
+    "Prepare seen ABC News Cyber article record": {
       "main": [
         [
           {
-            "node": "Record seen ABC News Cyber Crime article",
+            "node": "Record seen ABC News Cyber article",
             "type": "main",
             "index": 0
           }
