@@ -101,6 +101,14 @@ delivered article in the `The Hacker News Articles` n8n data table, and sends
 new articles through Matrix Sender. Each message links the title to the article
 and includes its description (and categories when present).
 
+## ABC News Cyber Crime article alerts
+
+The [src/abc-cyber-crime/](src/abc-cyber-crime/) workflow reads the ABC News
+Cyber Crime topic RSS feed (`https://www.abc.net.au/news/feed/2472/rss.xml`)
+every hour, records each delivered article in the `ABC News Cyber Crime Articles`
+n8n data table, and sends new articles through Matrix Sender. Each message links
+the title to the article and includes its categories and description.
+
 ## Orbi syslog
 
 See [Orbi syslog receiver](docs/orbi-syslog.md) for the LAN TCP endpoint,
