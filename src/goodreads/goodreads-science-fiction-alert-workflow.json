@@ -25,7 +25,7 @@
     },
     {
       "parameters": {
-        "url": "https://goodreads-genres-api-493965641883.australia-southeast1.run.app/?genres=science-fiction&sort_by=avg&min_avg=4.2&min_count=8000",
+        "url": "={{ $env.GOODREADS_API_URL }}/?genres=science-fiction&sort_by=avg&min_avg=4.2&min_count=8000",
         "options": { "timeout": 120000 }
       },
       "id": "b3aec92a-09e7-4ee4-a9c9-cf6f6af6bde9",

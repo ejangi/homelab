@@ -80,10 +80,11 @@ n8n data table, and sends human-readable notifications through Matrix Sender.
 
 ## Goodreads science-fiction alerts
 
-The [src/goodreads/](src/goodreads/) workflow checks the configured Goodreads
-genre API every day, records each delivered book in the `Goodreads Science
-Fiction Books` n8n data table, and sends newly listed books through Matrix
-Sender with their Goodreads cover image.
+The [src/goodreads/](src/goodreads/) workflow checks the local `goodreads-api`
+service ([src/goodreads-api/](src/goodreads-api/), configured via
+`GOODREADS_API_URL` in `.env` over `n8n_backend`) every day, records each
+delivered book in the `Goodreads Science Fiction Books` n8n data table, and
+sends newly listed books through Matrix Sender with their Goodreads cover image.
 
 ## BleepingComputer article alerts
 

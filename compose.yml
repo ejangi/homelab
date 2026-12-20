@@ -59,6 +59,8 @@ services:
       # Internal Matrix notification service
       - MATRIX_SERVICE_URL=${MATRIX_SERVICE_URL}
       - MATRIX_SERVICE_API_KEY=${MATRIX_SERVICE_API_KEY}
+      # Internal Goodreads genres scraper API
+      - GOODREADS_API_URL=${GOODREADS_API_URL:-http://goodreads-api:8080}
       # Authenticated host-local service that publishes desktop notifications
       # into the operator's GNOME session. It is reachable only through the
       # private Docker bridge gateway, not a published container port.
@@ -102,6 +104,16 @@ services:
       - QUEUED=2
       - TIMEOUT=60000
       - TOKEN=
+    networks:
+      - n8n_backend
+
+  # Internal Goodreads genres scraper API (migrated from Cloud Run).
+  # Reachable only over n8n_backend; no host port is published.
+  goodreads-api:
+    build:
+      context: ./src/goodreads-api
+    container_name: n8n_goodreads_api
+    restart: unless-stopped
     networks:
       - n8n_backend
 
