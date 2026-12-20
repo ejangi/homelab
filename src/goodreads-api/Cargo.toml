@@ -1,0 +1,15 @@
+[package]
+name = "goodreads-genres-api"
+version = "1.5.0"
+edition = "2021"
+
+[dependencies]
+regex = "1.13.2"
+reqwest = { version = "0.13.5", features = ["json"] }
+scraper = "0.29.0"
+tokio = { version = "1.54.2", features = ["full"] }
+rocket = { version = "0.5.4", features = ["json", "msgpack", "uuid"] }
+
+[[bin]]
+name = "app"
+path = "src/main.rs"
