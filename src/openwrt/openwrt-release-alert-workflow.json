@@ -1,0 +1,359 @@
+{
+  "name": "OpenWrt release alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "5c1428a3-3b5c-4c3c-9c7e-1e37d2b40101",
+      "name": "Every day at 7 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://api.github.com/repos/openwrt/openwrt/releases?per_page=10",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "n8n-openwrt-release-alerts"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "releases_json"
+            }
+          }
+        }
+      },
+      "id": "6f8a2c91-1f0d-42b0-9f5e-2a48c3d50202",
+      "name": "Fetch OpenWrt GitHub releases",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function escapeMarkdown(value) {\n  return value.replace(/([\\\\`*_{}[\\]<>])/g, '\\\\$1');\n}\n\nfunction compact(value, maxLength) {\n  const normalized = value.replace(/\\s+/g, ' ').trim();\n  return normalized.length <= maxLength\n    ? normalized\n    : `${normalized.slice(0, maxLength - 1).trimEnd()}…`;\n}\n\nfunction formatBrisbaneDate(isoValue) {\n  if (!isoValue) return '';\n  const date = new Date(isoValue);\n  if (Number.isNaN(date.getTime())) return '';\n  return new Intl.DateTimeFormat('en-AU', {\n    timeZone: 'Australia/Brisbane',\n    day: 'numeric',\n    month: 'short',\n    year: 'numeric',\n    hour: 'numeric',\n    minute: '2-digit',\n    hour12: true,\n    timeZoneName: 'short',\n  }).format(date);\n}\n\nfunction extractSummary(body) {\n  const normalized = String(body ?? '').replace(/\\r\\n/g, '\\n').trim();\n  if (!normalized) return { intro: '', security: '' };\n\n  const paragraphs = normalized\n    .split(/\\n\\s*\\n+/)\n    .map((p) => p.trim())\n    .filter(Boolean);\n\n  const introParts = [];\n  for (const para of paragraphs) {\n    if (/^hi,?!?$/i.test(para)) continue;\n    if (/^download firmware images/i.test(para)) break;\n    if (/\\n[=-]{3,}$/m.test(para) || /^#{1,6}\\s/.test(para)) break;\n    introParts.push(para.replace(/\\s+/g, ' '));\n    if (introParts.length >= 2) break;\n  }\n\n  let security = '';\n  const secMatch = /(?:^|\\n)Security fixes\\n=+[\\s\\n]+([\\s\\S]*?)(?=\\n\\s*\\n|\\n\\s*\\*|$)/i.exec(normalized);\n  if (secMatch) {\n    const candidate = secMatch[1].replace(/\\s+/g, ' ').trim();\n    if (candidate && !candidate.startsWith('*') && !introParts.join(' ').includes(candidate)) {\n      security = compact(candidate, 400);\n    }\n  }\n\n  return {\n    intro: compact(introParts.join(' '), 500),\n    security,\n  };\n}\n\nconst raw = String($input.first().json.releases_json ?? '');\nconst releases = JSON.parse(raw);\nif (!Array.isArray(releases)) {\n  throw new Error('OpenWrt GitHub releases response was not a JSON array.');\n}\n\nconst stableReleases = releases\n  .filter((release) => {\n    const tag = String(release?.tag_name ?? '').trim();\n    return Boolean(tag) && !release.draft && !release.prerelease && !/-rc/i.test(tag);\n  })\n  .sort((a, b) => {\n    const ta = Date.parse(a.published_at || a.created_at || 0) || 0;\n    const tb = Date.parse(b.published_at || b.created_at || 0) || 0;\n    return ta - tb;\n  });\n\nreturn stableReleases.flatMap((release) => {\n  const releaseId = String(release.tag_name ?? '').trim();\n  const version = releaseId.replace(/^v/i, '');\n  const title = `OpenWrt ${version}`;\n  const releaseUrl = String(release.html_url ?? '').trim();\n  const publishedAt = String(release.published_at ?? release.created_at ?? '').trim() || null;\n\n  if (!releaseId || !releaseUrl) return [];\n\n  const formattedDate = formatBrisbaneDate(publishedAt);\n  const { intro, security } = extractSummary(release.body);\n  const selectorUrl = `https://firmware-selector.openwrt.org/?version=${encodeURIComponent(version)}`;\n\n  const lines = [`📡 **OpenWrt release: ${escapeMarkdown(title)}**`];\n  if (formattedDate) {\n    lines.push('', `Published: ${escapeMarkdown(formattedDate)}`);\n  }\n  if (intro) {\n    lines.push('', escapeMarkdown(intro));\n  }\n  if (security) {\n    lines.push('', `**Security fixes:** ${escapeMarkdown(security)}`);\n  }\n  lines.push('', `[View release notes](${releaseUrl}) · [Firmware Selector](${selectorUrl})`);\n\n  return [{\n    json: {\n      release_id: releaseId,\n      version,\n      title,\n      release_url: releaseUrl,\n      published_at: publishedAt,\n      first_seen_at: new Date().toISOString(),\n      message: lines.join('\\n'),\n      matrix_request_id: `openwrt-release-${encodeURIComponent(releaseId)}`,\n    },\n  }];\n});"
+      },
+      "id": "8e1c4b23-7a6d-4f10-8b2a-3c59d4e60303",
+      "name": "Prepare OpenWrt release alerts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -420,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "value": "TLk07zIj0OO6QjYf",
+          "mode": "list",
+          "cachedResultName": "OpenWrt Releases"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "release_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.release_id }}"
+            }
+          ]
+        }
+      },
+      "id": "a4d9f1b2-5e3c-4d8a-b1c2-4d60e5f70404",
+      "name": "Only new OpenWrt releases",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "wv07Z6jDBKWlgksk",
+          "mode": "list",
+          "cachedResultName": "Matrix Sender"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "message": "={{ $json.message }}",
+            "format": "markdown",
+            "encrypted": true,
+            "request_id": "={{ $json.matrix_request_id }}"
+          },
+          "schema": [
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "room_id",
+              "displayName": "room_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "format",
+              "displayName": "format",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "encrypted",
+              "displayName": "encrypted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "c7e2b3a1-9d4f-4a6b-8e1f-5e71f6a80505",
+      "name": "Send Matrix notification",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const release = $('Prepare OpenWrt release alerts').item.json;\n\nreturn {\n  json: {\n    release_id: release.release_id,\n    version: release.version,\n    title: release.title,\n    release_url: release.release_url,\n    published_at: release.published_at,\n    first_seen_at: release.first_seen_at,\n    matrix_event_id: $json.event_id ?? null,\n  },\n};"
+      },
+      "id": "d8f3c4b2-0e5a-4b7c-9f2a-6f82a7b90606",
+      "name": "Prepare seen OpenWrt release record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        360,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "TLk07zIj0OO6QjYf",
+          "mode": "list",
+          "cachedResultName": "OpenWrt Releases"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": [
+            {
+              "id": "5TLvhOSgtHy21hwZ",
+              "displayName": "release_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ZsGIO2O8ZP25hOOq",
+              "displayName": "version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "EFSdUCOF87knotps",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "U4N8QmxC8iMlNNKr",
+              "displayName": "release_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "umEX4du1Yt6IcRJi",
+              "displayName": "published_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vsiY9lwINF0l3h1J",
+              "displayName": "first_seen_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "6VgmauIYMYr2RKBR",
+              "displayName": "matrix_event_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e9a4d5c3-1f6b-4c8d-a03b-7a93b8ca0707",
+      "name": "Record seen OpenWrt release",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        620,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every day at 7 AM": {
+      "main": [
+        [
+          {
+            "node": "Fetch OpenWrt GitHub releases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch OpenWrt GitHub releases": {
+      "main": [
+        [
+          {
+            "node": "Prepare OpenWrt release alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare OpenWrt release alerts": {
+      "main": [
+        [
+          {
+            "node": "Only new OpenWrt releases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new OpenWrt releases": {
+      "main": [
+        [
+          {
+            "node": "Send Matrix notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Matrix notification": {
+      "main": [
+        [
+          {
+            "node": "Prepare seen OpenWrt release record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare seen OpenWrt release record": {
+      "main": [
+        [
+          {
+            "node": "Record seen OpenWrt release",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Australia/Brisbane",
+    "errorWorkflow": "fOszDr3Us7EmONPm"
+  }
+}

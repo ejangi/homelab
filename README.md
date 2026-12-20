@@ -111,6 +111,14 @@ delivered article in the `ABC News Cyber Crime Articles` n8n data table, and
 sends new articles through Matrix Sender. Each message links the title to the
 article and includes its categories and description.
 
+## OpenWrt release alerts
+
+The [src/openwrt/](src/openwrt/) workflow checks the official OpenWrt GitHub
+Releases API (`https://api.github.com/repos/openwrt/openwrt/releases`) every
+day at 7 AM (`Australia/Brisbane`), filters to stable releases, records each
+delivered release in the `OpenWrt Releases` n8n data table, and sends new
+releases through Matrix Sender with release notes and Firmware Selector links.
+
 ## Orbi syslog
 
 See [Orbi syslog receiver](docs/orbi-syslog.md) for the LAN TCP endpoint,
