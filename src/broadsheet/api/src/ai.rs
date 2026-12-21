@@ -392,14 +392,28 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
 
         if hero_image_eligible {
             if let Some(ref rel) = local_image_path {
-                if let Ok(bytes) = tokio::fs::read(state.config.media_dir.join(rel)).await {
-                    let b64 = STANDARD.encode(&bytes);
-                    user_content.push(serde_json::json!({
-                        "type": "image_url",
-                        "image_url": {
-                            "url": format!("data:image/webp;base64,{}", b64)
-                        }
-                    }));
+                let full_path = state.config.media_dir.join(rel);
+                if let Ok(bytes) = tokio::fs::read(&full_path).await {
+                    // Convert WebP to compact JPEG for broad LM Studio multimodal vision compatibility
+                    let jpeg_b64 = tokio::task::spawn_blocking(move || -> Option<String> {
+                        let img = image::load_from_memory(&bytes).ok()?;
+                        let small = img.thumbnail(768, 768);
+                        let mut cur = std::io::Cursor::new(Vec::new());
+                        small.write_to(&mut cur, image::ImageFormat::Jpeg).ok()?;
+                        Some(STANDARD.encode(cur.into_inner()))
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+
+                    if let Some(b64) = jpeg_b64 {
+                        user_content.push(serde_json::json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!("data:image/jpeg;base64,{}", b64)
+                            }
+                        }));
+                    }
                 }
             }
         }
@@ -411,7 +425,7 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are an editorial news curator. Output strict JSON matching the schema. Keep editorial_blurb neutral and 18-25 words."
+                    "content": "You are an editorial news curator. Output strict JSON matching the schema. Keep editorial_blurb neutral and 18-25 words. Rate importance_score from 1 (trivial) to 10 (major breaking/landmark); typical solid news is 5-7."
                 },
                 {
                     "role": "user",
