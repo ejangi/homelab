@@ -211,6 +211,25 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
         feedUrl = null;
       }
     }
+
+    // Fallback: probe common feed paths if no <link rel="alternate"> was found
+    if (!feedUrl) {
+      const origin = new URL(initial.finalUrl).origin;
+      const commonPaths = ["/feed", "/rss.xml", "/feed.xml", "/atom.xml", "/rss"];
+      for (const path of commonPaths) {
+        try {
+          const candidateUrl = `${origin}${path}`;
+          const feedRes = await fetchHtmlHttp(candidateUrl);
+          if (feedRes.status < 400 && looksLikeFeed(feedRes.contentType, feedRes.html)) {
+            feedBody = feedRes.html;
+            feedUrl = feedRes.finalUrl;
+            break;
+          }
+        } catch {
+          // continue trying common paths
+        }
+      }
+    }
   }
 
   const logoCandidate = homepageHtml
