@@ -7,6 +7,8 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   User,
   Volume2,
@@ -124,6 +126,7 @@ export const App: React.FC = () => {
   const [topics, setTopics] = useState<TopicSummaryDto[]>([]);
   const [selectedTopic, setSelectedTopic] = useState<string | null>(initialRoute.topic);
   const [topicArticles, setTopicArticles] = useState<ArticleSummaryDto[]>([]);
+  const [topicAffinities, setTopicAffinities] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState(initialRoute.searchQuery);
   const [searchResults, setSearchResults] = useState<ArticleSummaryDto[]>([]);
 
@@ -207,8 +210,13 @@ export const App: React.FC = () => {
           setSelectedChannel(null);
         }
       } else if (tab === "topics") {
-        const list = await api.listTopics();
+        const [list, mem] = await Promise.all([api.listTopics(), api.getMemory()]);
         setTopics(list);
+        const affMap: Record<string, number> = {};
+        for (const a of mem.affinities) {
+          if (a.entity_type === "topic") affMap[a.entity_value] = a.score;
+        }
+        setTopicAffinities(affMap);
         const activeTopic = selectedTopic || list[0]?.topic || null;
         setSelectedTopic(activeTopic);
         if (activeTopic) {
@@ -450,15 +458,54 @@ export const App: React.FC = () => {
               <span className="section-subtitle">AI-classified editorial topics</span>
             </div>
             <div className="chip-row">
-              {topics.map((t) => (
-                <button
-                  key={t.topic}
-                  className={`chip ${selectedTopic === t.topic ? "active" : ""}`}
-                  onClick={() => navigate("topics", { topic: t.topic })}
-                >
-                  {t.topic} ({t.unread_count})
-                </button>
-              ))}
+              {topics.map((t) => {
+                const score = topicAffinities[t.topic] ?? 0;
+                const boost = (delta: number) => {
+                  setTopicAffinities((prev) => ({
+                    ...prev,
+                    [t.topic]: (prev[t.topic] ?? 0) + delta,
+                  }));
+                  api.adjustAffinity("topic", t.topic, delta).catch(() => {});
+                };
+                return (
+                  <div
+                    key={t.topic}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
+                  >
+                    <button
+                      className={`chip ${selectedTopic === t.topic ? "active" : ""}`}
+                      onClick={() => navigate("topics", { topic: t.topic })}
+                    >
+                      {t.topic} ({t.unread_count})
+                      {score !== 0 && (
+                        <span
+                          style={{
+                            marginLeft: 6,
+                            fontSize: "0.75rem",
+                            color: score > 0 ? "#16a34a" : "#dc2626",
+                          }}
+                        >
+                          {score > 0 ? `+${score.toFixed(1)}` : score.toFixed(1)}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      className={`btn-ghost action-btn ${score > 0 ? "is-liked pop" : ""}`}
+                      title={`More ${t.topic}`}
+                      onClick={() => boost(2)}
+                    >
+                      <ThumbsUp size={13} fill={score > 0 ? "currentColor" : "none"} />
+                    </button>
+                    <button
+                      className={`btn-ghost action-btn ${score < 0 ? "is-disliked pop" : ""}`}
+                      title={`Less ${t.topic}`}
+                      onClick={() => boost(-2)}
+                    >
+                      <ThumbsDown size={13} fill={score < 0 ? "currentColor" : "none"} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
             {topicArticles.length === 0 ? (
               <div className="empty-state">

@@ -222,7 +222,8 @@ async fn main() -> anyhow::Result<()> {
                 .route("/sync", get(sync::delta_sync))
                 .route("/sync/events", post(sync::ingest_sync_events))
                 .route("/profile/memory", get(memory::get_profile_memory))
-                .route("/profile/memory/dossier", patch(memory::update_profile_dossier));
+                .route("/profile/memory/dossier", patch(memory::update_profile_dossier))
+                .route("/profile/memory/affinity", post(memory::adjust_affinity));
 
             let app = Router::new()
                 .route("/healthz", get(healthz))
@@ -291,6 +292,9 @@ fn spawn_background_workers(state: AppState) {
     // Stage 1: CPU Embeddings & Story Clustering (every 5s)
     let st_emb = state.clone();
     tokio::spawn(async move {
+        if let Err(e) = ai::backfill_missing_topics_from_embeddings(&st_emb).await {
+            warn!(error = %e, "Topic backfill error");
+        }
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         loop {
             interval.tick().await;

@@ -7,10 +7,17 @@ use uuid::Uuid;
 use crate::{
     ai::{parse_pgvector, vec_to_pgvector},
     auth::AuthUser,
-    error::AppResult,
+    error::{AppError, AppResult},
     models::{AffinityDto, ProfileMemoryResponse, TasteDossier, UpdateDossierRequest},
     state::AppState,
 };
+
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+pub struct AdjustAffinityRequest {
+    pub entity_type: String,
+    pub entity_value: String,
+    pub delta: f32,
+}
 
 const MAX_POS_CLUSTERS: usize = 8;
 const MAX_NEG_CLUSTERS: usize = 3;
@@ -468,4 +475,58 @@ pub async fn update_profile_dossier(
     .await?;
 
     get_profile_memory(State(state), auth).await
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/profile/memory/affinity",
+    request_body = AdjustAffinityRequest,
+    responses((status = 200, body = AffinityDto))
+)]
+pub async fn adjust_affinity(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<AdjustAffinityRequest>,
+) -> AppResult<Json<AffinityDto>> {
+    if !matches!(
+        req.entity_type.as_str(),
+        "feed" | "topic" | "author" | "story_type"
+    ) {
+        return Err(AppError::BadRequest("Invalid entity_type".to_string()));
+    }
+    let val = req.entity_value.trim();
+    if val.is_empty() {
+        return Err(AppError::BadRequest("entity_value cannot be empty".to_string()));
+    }
+    let delta = req.delta.clamp(-5.0, 5.0);
+    let lambda = (2.0_f64).ln() / AFFINITY_HALF_LIFE_DAYS;
+
+    let row = sqlx::query(
+        r#"
+        INSERT INTO broadsheet_user_affinities (user_id, entity_type, entity_value, score, last_updated_at)
+        VALUES ($1, $2, $3, $4, now())
+        ON CONFLICT (user_id, entity_type, entity_value)
+        DO UPDATE SET
+            score = (
+                broadsheet_user_affinities.score
+                * exp(-$5 * EXTRACT(EPOCH FROM (now() - broadsheet_user_affinities.last_updated_at)) / 86400.0)
+            ) + $4,
+            last_updated_at = now()
+        RETURNING entity_type, entity_value, score, last_updated_at
+        "#,
+    )
+    .bind(auth.user.id)
+    .bind(&req.entity_type)
+    .bind(val)
+    .bind(delta)
+    .bind(lambda)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(Json(AffinityDto {
+        entity_type: row.get("entity_type"),
+        entity_value: row.get("entity_value"),
+        score: row.get("score"),
+        last_updated_at: row.get("last_updated_at"),
+    }))
 }

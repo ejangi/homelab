@@ -276,6 +276,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ dossier }),
     }),
+  adjustAffinity: (entity_type: "feed" | "topic" | "author" | "story_type", entity_value: string, delta: number) =>
+    apiFetch<AffinityDto>("/profile/memory/affinity", {
+      method: "POST",
+      body: JSON.stringify({ entity_type, entity_value, delta }),
+    }),
 };
 
 export function formatRelativeTime(iso: string): string {

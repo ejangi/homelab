@@ -95,7 +95,107 @@ fn first_n_words(text: &str, n: usize) -> String {
     text.split_whitespace().take(n).collect::<Vec<_>>().join(" ")
 }
 
-/// Stage 1: CPU Embeddings (`fastembed` NomicEmbedTextV15) & 24h `pgvector` Story Clustering.
+const TOPIC_PROTOTYPES: &[(&str, &str)] = &[
+    ("Artificial Intelligence", "search_query: artificial intelligence machine learning large language models neural networks AI research"),
+    ("Cybersecurity", "search_query: cybersecurity hacking ransomware vulnerability data breach infosec encryption"),
+    ("Software & Cloud", "search_query: software engineering linux ubuntu docker github cloud computing AWS Azure Google Cloud"),
+    ("Consumer Tech", "search_query: smartphones laptops hardware gadgets chips AMD processors consumer electronics reviews"),
+    ("Science & Space", "search_query: space exploration NASA SpaceX rockets astronomy physics biology CRISPR climate science"),
+    ("Energy & Climate", "search_query: renewable energy solar wind batteries sustainability climate change power grid"),
+    ("Motoring & EVs", "search_query: cars electric vehicles Tesla automotive reviews SUVs driving motoring"),
+    ("Music & Audio", "search_query: guitar audio production Logic Pro synthesizers studio recording music gear amplifiers"),
+    ("Gaming", "search_query: video games gaming consoles PC games Star Citizen esports game reviews"),
+    ("Business & Economy", "search_query: business management leadership markets finance economy startups investing strategy"),
+    ("Australia & Local", "search_query: Australia Brisbane Queensland Australian politics NBN infrastructure Sydney Melbourne"),
+    ("World News", "search_query: international geopolitics world news government policy diplomacy elections"),
+    ("Motorsport", "search_query: Formula 1 Formula E McLaren Supercars grand prix motorsport racing drivers"),
+    ("Football & Soccer", "search_query: football soccer Premier League Arsenal PSG FIFA World Cup Socceroos A-League"),
+    ("Basketball", "search_query: basketball NBA Golden State Warriors NBL Brisbane Bullets"),
+    ("Cycling & Outdoors", "search_query: mountain biking cycling trails bikes outdoor gear adventure"),
+    ("Health & Wellness", "search_query: health medicine cancer research medical breakthroughs fitness nutrition wellness"),
+];
+
+async fn get_topic_prototype_vectors(state: &AppState) -> anyhow::Result<Vec<(&'static str, Vec<f32>)>> {
+    let inputs: Vec<String> = TOPIC_PROTOTYPES.iter().map(|(_, q)| (*q).to_string()).collect();
+    let mut vecs = embed_texts(state, inputs).await?;
+    for v in &mut vecs {
+        normalize_vec(v);
+    }
+    Ok(TOPIC_PROTOTYPES
+        .iter()
+        .map(|(name, _)| *name)
+        .zip(vecs.into_iter())
+        .collect())
+}
+
+fn classify_topics_by_embedding(emb: &[f32], prototypes: &[(&'static str, Vec<f32>)]) -> Vec<String> {
+    let mut scored: Vec<(&str, f32)> = prototypes
+        .iter()
+        .map(|(name, pv)| {
+            let dot: f32 = emb.iter().zip(pv.iter()).map(|(a, b)| a * b).sum();
+            (*name, dot)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut picked: Vec<String> = scored
+        .iter()
+        .take(2)
+        .filter(|(_, score)| *score >= 0.50)
+        .map(|(name, _)| (*name).to_string())
+        .collect();
+    if picked.is_empty() {
+        if let Some((top, _)) = scored.first() {
+            picked.push((*top).to_string());
+        }
+    }
+    picked
+}
+
+/// One-time fast CPU backfill for already-embedded articles that have empty `topics`.
+pub async fn backfill_missing_topics_from_embeddings(state: &AppState) -> anyhow::Result<usize> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, embedding::text AS emb_text
+        FROM broadsheet_articles
+        WHERE embedding IS NOT NULL AND cardinality(topics) = 0
+        LIMIT 500
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let topic_protos = get_topic_prototype_vectors(state).await?;
+    let mut updated = 0usize;
+    for r in rows {
+        let id: Uuid = r.get("id");
+        let emb_text: String = r.get("emb_text");
+        let emb = parse_pgvector(&emb_text);
+        if emb.is_empty() {
+            continue;
+        }
+        let topics = classify_topics_by_embedding(&emb, &topic_protos);
+        if !topics.is_empty() {
+            sqlx::query(
+                "UPDATE broadsheet_articles SET topics = $2, updated_at = now() WHERE id = $1 AND cardinality(topics) = 0",
+            )
+            .bind(id)
+            .bind(&topics)
+            .execute(&state.pool)
+            .await?;
+            updated += 1;
+        }
+    }
+    if updated > 0 {
+        info!(updated = updated, "Backfilled CPU topics from existing article embeddings");
+    }
+    Ok(updated)
+}
+
+/// Stage 1: CPU Embeddings (`fastembed` NomicEmbedTextV15), zero-shot CPU topics & 24h `pgvector` Story Clustering.
 pub async fn process_stage1_embeddings_batch(state: &AppState) -> anyhow::Result<usize> {
     let mut tx = state.pool.begin().await?;
     let rows = sqlx::query(
@@ -126,10 +226,16 @@ pub async fn process_stage1_embeddings_batch(state: &AppState) -> anyhow::Result
     }
 
     let embeddings = embed_texts(state, inputs).await?;
+    let topic_protos = get_topic_prototype_vectors(state).await.unwrap_or_default();
     let mut processed = 0usize;
 
     for (r, mut emb) in rows.into_iter().zip(embeddings.into_iter()) {
         normalize_vec(&mut emb);
+        let fallback_topics = if !topic_protos.is_empty() {
+            classify_topics_by_embedding(&emb, &topic_protos)
+        } else {
+            Vec::new()
+        };
         let article_id: Uuid = r.get("id");
         let title: String = r.get("title");
         let word_count: i32 = r.get("word_count");
@@ -212,6 +318,7 @@ pub async fn process_stage1_embeddings_batch(state: &AppState) -> anyhow::Result
             UPDATE broadsheet_articles
             SET embedding = $2::vector,
                 cluster_id = $3,
+                topics = CASE WHEN cardinality(topics) = 0 THEN $4 ELSE topics END,
                 ai_status = 'embedded',
                 updated_at = now()
             WHERE id = $1
@@ -220,6 +327,7 @@ pub async fn process_stage1_embeddings_batch(state: &AppState) -> anyhow::Result
         .bind(article_id)
         .bind(&vec_str)
         .bind(cluster_id)
+        .bind(&fallback_topics)
         .execute(&mut *tx)
         .await?;
 

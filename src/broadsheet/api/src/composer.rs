@@ -174,17 +174,29 @@ pub async fn feed_today(
             LEFT JOIN broadsheet_story_clusters c ON c.id = a.cluster_id
             WHERE us.is_muted = FALSE
               AND uas.read_at IS NULL
+              AND a.extraction_status != 'pending'
               AND a.published_at >= now() - interval '72 hours'
+        ),
+        ranked AS (
+            SELECT *,
+                (
+                    3.0 * (max_pos_sim - 1.2 * max_neg_sim)
+                    + 1.5 * tanh(entity_affinity_sum / 4.0)
+                    + 0.45 * importance_score
+                    - 0.06 * age_hours
+                    - CASE WHEN clickbait_penalty THEN 2.5 ELSE 0.0 END
+                    + CASE WHEN local_image_path IS NOT NULL THEN 0.4 ELSE 0.0 END
+                ) AS base_score
+            FROM scored
+        ),
+        diversified AS (
+            SELECT *,
+                ROW_NUMBER() OVER (PARTITION BY feed_id ORDER BY base_score DESC, published_at DESC) AS feed_rank
+            FROM ranked
         )
-        SELECT *,
-            (
-                3.0 * (max_pos_sim - 1.2 * max_neg_sim)
-                + 1.5 * tanh(entity_affinity_sum / 4.0)
-                + 0.45 * importance_score
-                - 0.06 * age_hours
-                - CASE WHEN clickbait_penalty THEN 2.5 ELSE 0.0 END
-            ) AS base_score
-        FROM scored
+        SELECT *
+        FROM diversified
+        WHERE feed_rank <= 3
         ORDER BY base_score DESC, published_at DESC
         LIMIT 80
         "#,
@@ -280,8 +292,8 @@ pub fn compose_magazine_blocks(mut pool: Vec<(i32, ArticleSummaryDto)>) -> Vec<M
     while !pool.is_empty() {
         let mut progressed = false;
 
-        // Block A: hero_full — 1 card requiring hero_visual_approved AND (importance_score >= 7 OR cluster.article_count >= 2)
-        // Also falls back to hero_image_eligible if no LLM-approved hero exists yet (offline GPU resilience)
+        // Block A: hero_full — prefer hero_visual_approved + high importance/cluster,
+        // falling back to hero_image_eligible when GPU/LLM classification hasn't run yet.
         let hero_idx = pool
             .iter()
             .position(|(cc, a)| a.hero_visual_approved && (a.importance_score >= 7 || *cc >= 2))
@@ -289,6 +301,10 @@ pub fn compose_magazine_blocks(mut pool: Vec<(i32, ArticleSummaryDto)>) -> Vec<M
                 pool.iter().position(|(cc, a)| {
                     a.hero_image_eligible && a.image_url.is_some() && (a.importance_score >= 7 || *cc >= 2)
                 })
+            })
+            .or_else(|| {
+                pool.iter()
+                    .position(|(_, a)| a.hero_image_eligible && a.image_url.is_some())
             });
 
         if let Some(idx) = hero_idx {
