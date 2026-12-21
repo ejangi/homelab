@@ -151,3 +151,12 @@ lock down sign-ups.
 THE ICONIC adidas crossbody and messenger alerts: [setup and behavior](docs/iconic-adidas-bags.md).
 
 - [OpenAI meeting news alerts](docs/openai-meeting-news.md) monitor the official OpenAI News feed for meeting, recording and transcription updates.
+
+## Broadsheet (Editorial RSS & Playwright Shims)
+
+Open `https://${N8N_HOST}/news/` with Tailscale connected. Broadsheet runs as
+`broadsheet-api`, `broadsheet-extractor`, and `broadsheet-web` on `n8n_backend`,
+storing all `broadsheet_*` tables in the shared `postgres:17.12-alpine` +
+`pgvector` database (covered by `n8n_postgres_backup`). See
+[docs/broadsheet.md](docs/broadsheet.md) for onboarding invites, custom
+Playwright shims, and E2E verification.

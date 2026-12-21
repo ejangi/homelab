@@ -53,6 +53,30 @@
         redir * /cloud/remote.php/dav/ 301
     }
 
+    # Broadsheet WebAuthn mobile association files at domain root (verbatim, no redirects)
+    handle /.well-known/apple-app-site-association {
+        reverse_proxy broadsheet-api:8080
+    }
+    handle /.well-known/assetlinks.json {
+        reverse_proxy broadsheet-api:8080
+    }
+
+    # Broadsheet API & immutable media under /news/
+    handle /news/api/* {
+        uri strip_prefix /news
+        reverse_proxy broadsheet-api:8080
+    }
+    handle /news/media/* {
+        uri strip_prefix /news
+        reverse_proxy broadsheet-api:8080
+    }
+    handle /news {
+        redir * /news/ 302
+    }
+    handle_path /news/* {
+        reverse_proxy broadsheet-web:80
+    }
+
     handle /logs {
         redir * /logs/ 302
     }
