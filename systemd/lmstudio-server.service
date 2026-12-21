@@ -1,0 +1,13 @@
+[Unit]
+Description=LM Studio headless daemon and local API server for Broadsheet
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '/home/ejangi/.lmstudio/bin/lms daemon up && /home/ejangi/.lmstudio/bin/lms server start --bind 0.0.0.0 --port 1234'
+ExecStop=/home/ejangi/.lmstudio/bin/lms server stop
+
+[Install]
+WantedBy=default.target
