@@ -284,12 +284,22 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
     : null;
   const matchedShim = findShimForUrl(siteUrl) ?? findShimForUrl(normalizedUrl);
 
+  const isInterstitialTitle = (t: string | null): boolean =>
+    !t ||
+    /^(just a moment|attention required|access denied|403 forbidden|checking your browser|please wait|robot or human)/i.test(
+      t.trim()
+    );
+
   if (!feedUrl || !feedBody) {
+    const cleanTitle =
+      matchedShim?.name ||
+      (!isInterstitialTitle(pageTitle) ? pageTitle : null) ||
+      new URL(siteUrl).hostname;
     return {
       status: "needs_shim",
       site_url: siteUrl,
       feed_url: null,
-      title: pageTitle || new URL(siteUrl).hostname,
+      title: cleanTitle,
       description: pageDescription,
       suggested_shim_id: matchedShim?.id ?? null,
       logo_candidate: logoCandidate,
