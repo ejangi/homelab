@@ -216,6 +216,11 @@ const JUNK_SELECTORS = [
   ".breadcrumbs",
   ".tags",
   ".author-bio",
+  ".off-canvas-list",
+  ".left-off-canvas-menu",
+  ".right-off-canvas-menu",
+  ".mobile-nav",
+  ".mobile-menu",
 ].join(", ");
 
 function attachComputedStyleShim(doc: Document) {
@@ -290,8 +295,11 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
 }
 
 function htmlToPlainText(html: string): string {
-  const { document } = parseHTML(`<div>${html}</div>`);
-  return (document.textContent || "").replace(/\s+/g, " ").trim();
+  if (!html) return "";
+  const { document } = parseHTML(`<div id="__bs_txt">${html}</div>`);
+  const el = document.getElementById("__bs_txt");
+  const raw = el?.textContent ?? html.replace(/<[^>]+>/g, " ");
+  return raw.replace(/\s+/g, " ").trim();
 }
 
 export async function fetchHtmlHttp(url: string): Promise<{
@@ -446,11 +454,11 @@ export function extractFromHtml(
     }
     const container =
       cleanDoc.querySelector(
-        '[itemprop="articleBody"], .article-body, .article-content, .story-body, .entry-content, .post-content, article, main'
+        '[itemprop="articleBody"], #article-body, .article-body, .article-content, .story-body, .entry-content, .post-content, article, main'
       ) || cleanDoc.body;
     if (container) {
       const blocks = Array.from(
-        container.querySelectorAll("p, h2, h3, h4, blockquote, ul, ol, figure")
+        container.querySelectorAll("p, h2, h3, h4, blockquote, figure")
       )
         .filter((el) => {
           const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
