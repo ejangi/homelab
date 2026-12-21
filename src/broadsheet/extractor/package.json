@@ -6,7 +6,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
-    "dev": "tsx src/server.ts"
+    "dev": "tsx src/server.ts",
+    "shim:snapshot": "node dist/shims/dev-harness.js snapshot",
+    "shim:test-local": "node dist/shims/dev-harness.js test-local",
+    "shim:validate-live": "node dist/shims/dev-harness.js validate-live"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

@@ -86,6 +86,36 @@ reports with the `DONKI CME Reports` n8n data table, and calls the Matrix Sender
 Workflow for notifications. Keep its Matrix delivery inputs secret-free and
 update the checked-in JSON whenever the imported n8n workflow changes.
 
+## Broadsheet (`/news/`)
+
+Broadsheet is the self-hosted AI editorial RSS reader and Playwright site-shim
+platform under `src/broadsheet/` (`api/`, `extractor/`, `web/`), served at
+`https://${N8N_HOST}/news/` via `caddy/Caddyfile`. See [Broadsheet](docs/broadsheet.md).
+
+- **Database isolation:** All Broadsheet tables, enum types, indexes, and its
+  `broadsheet_schema_migrations` table are prefixed with `broadsheet_` inside
+  the shared `${POSTGRES_DB}` (`postgres:17.12-alpine` + `pgvector 0.8.0` built
+  from `src/postgres/Dockerfile`). Never use `_sqlx_migrations` for Broadsheet.
+- **Secrets:** `BROADSHEET_SESSION_SECRET` (and optional LM Studio / mobile
+  WebAuthn settings) belong only in the local `.env`.
+- **Rate-limiting & multi-user sharing:** Feeds are shared across users via
+  `broadsheet_feeds` + `broadsheet_user_subscriptions` so each feed is polled
+  once. Article extraction runs through the horizontal per-domain queue
+  (`broadsheet_domain_rate_limits`), pulling at most 1 article per distinct
+  domain at a time with cooldowns and per-domain backoff.
+- **Probe diagnostics:** `broadsheet-extractor` logs structured `probe_result`
+  JSON entries (`docker logs n8n_broadsheet_extractor | grep probe_result`).
+- **Playwright shim development workflow (no website hammering):**
+  When building or modifying a `SiteShim` in `src/broadsheet/extractor/src/shims/`:
+  1. Capture a **single** rendered HTML snapshot of the target page into the
+     gitignored `src/broadsheet/extractor/fixtures/<shim-id>/` directory using
+     the shim dev harness (`snapshot`).
+  2. Develop and iterate selectors/parsers **strictly offline** against the
+     saved snapshot via Playwright `page.route()` (`test-local`).
+  3. Run **one** final live validation pass (`validate-live`) against the public
+     website only after local snapshot tests pass.
+  4. Re-run `node scripts/test-broadsheet-e2e.mjs` after rebuilding containers.
+
 # Docker Compose
 
 Use `<root>/compose.yml` environment for all services (don't create new docker compose environments unless absolutely necessary). You can also reuse the postgres database where needed as well. We are looking to reuse services as much as possible. Similarly, can we keep environment variables in the `<root>/.env` file where possible?
