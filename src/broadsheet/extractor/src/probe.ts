@@ -1,0 +1,296 @@
+import { parseHTML } from "linkedom";
+import { extractFromHtml, fetchHtmlHttp } from "./extract.js";
+import { extractLogoCandidateFromHtml } from "./logo.js";
+import { findShimForUrl } from "./shims/registry.js";
+import type { ProbeResponse } from "./shims/types.js";
+
+function looksLikeFeed(contentType: string, body: string): boolean {
+  const ct = contentType.toLowerCase();
+  if (
+    ct.includes("application/rss+xml") ||
+    ct.includes("application/atom+xml") ||
+    ct.includes("application/feed+json") ||
+    ct.includes("application/xml") ||
+    ct.includes("text/xml")
+  ) {
+    return true;
+  }
+  const head = body.slice(0, 1024).trimStart();
+  if (/^<\?xml|^<rss\b|^<feed\b|^<rdf:RDF\b/i.test(head)) return true;
+  if (head.startsWith("{") && head.includes("https://jsonfeed.org/version")) {
+    return true;
+  }
+  return false;
+}
+
+function parseFeedMetadataAndSampleLink(body: string, feedUrl: string): {
+  title: string | null;
+  description: string | null;
+  siteUrl: string | null;
+  sampleArticleUrl: string | null;
+  sampleSummary: string | null;
+} {
+  const trimmed = body.trimStart();
+  if (trimmed.startsWith("{")) {
+    try {
+      const json = JSON.parse(trimmed);
+      const firstItem = Array.isArray(json.items) ? json.items[0] : undefined;
+      return {
+        title: typeof json.title === "string" ? json.title : null,
+        description: typeof json.description === "string" ? json.description : null,
+        siteUrl: typeof json.home_page_url === "string" ? json.home_page_url : null,
+        sampleArticleUrl:
+          typeof firstItem?.url === "string" ? firstItem.url : null,
+        sampleSummary:
+          typeof firstItem?.summary === "string" ? firstItem.summary : null,
+      };
+    } catch {
+      return {
+        title: null,
+        description: null,
+        siteUrl: null,
+        sampleArticleUrl: null,
+        sampleSummary: null,
+      };
+    }
+  }
+
+  const stripCdata = (s: string) =>
+    s.replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/i, "$1").trim();
+
+  const channelMatch = body.match(/<channel\b[^>]*>([\s\S]*?)<item\b/i);
+  const headerChunk = channelMatch ? channelMatch[1] : body.slice(0, 4000);
+  const titleMatch = headerChunk.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  const descMatch = headerChunk.match(
+    /<(?:description|subtitle)\b[^>]*>([\s\S]*?)<\/(?:description|subtitle)>/i
+  );
+
+  // Extract first <item> or <entry> link
+  const itemMatch = body.match(/<(?:item|entry)\b[^>]*>([\s\S]*?)<\/(?:item|entry)>/i);
+  let sampleArticleUrl: string | null = null;
+  let sampleSummary: string | null = null;
+  if (itemMatch) {
+    const itemXml = itemMatch[1];
+    const atomLink = itemXml.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
+    const rssLink = itemXml.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
+    const rawLink = atomLink?.[1] ?? (rssLink ? stripCdata(rssLink[1]) : null);
+    if (rawLink) {
+      try {
+        sampleArticleUrl = new URL(rawLink.trim(), feedUrl).toString();
+      } catch {
+        sampleArticleUrl = null;
+      }
+    }
+    const sumMatch = itemXml.match(
+      /<(?:description|summary)\b[^>]*>([\s\S]*?)<\/(?:description|summary)>/i
+    );
+    if (sumMatch) sampleSummary = stripCdata(sumMatch[1]).replace(/<[^>]+>/g, " ").trim();
+  }
+
+  let siteUrl: string | null = null;
+  try {
+    siteUrl = new URL(feedUrl).origin;
+  } catch {
+    siteUrl = null;
+  }
+
+  return {
+    title: titleMatch ? stripCdata(titleMatch[1]) : null,
+    description: descMatch ? stripCdata(descMatch[1]) : null,
+    siteUrl,
+    sampleArticleUrl,
+    sampleSummary,
+  };
+}
+
+function discoverAlternateFeedUrl(html: string, baseUrl: string): string | null {
+  const { document } = parseHTML(html);
+  const links = Array.from(document.querySelectorAll('link[rel~="alternate"][href]'));
+  const preferredTypes = [
+    "application/atom+xml",
+    "application/rss+xml",
+    "application/feed+json",
+    "application/xml",
+    "text/xml",
+  ];
+  for (const preferred of preferredTypes) {
+    for (const link of links) {
+      const type = (link.getAttribute("type") || "").toLowerCase();
+      if (type.includes(preferred)) {
+        const href = link.getAttribute("href");
+        if (href) {
+          try {
+            return new URL(href, baseUrl).toString();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
+  const normalizedUrl = /^https?:\/\//i.test(inputUrl)
+    ? inputUrl
+    : `https://${inputUrl}`;
+
+  let initial;
+  try {
+    initial = await fetchHtmlHttp(normalizedUrl);
+  } catch (err) {
+    return {
+      status: "error",
+      site_url: normalizedUrl,
+      feed_url: null,
+      title: normalizedUrl,
+      description: null,
+      suggested_shim_id: findShimForUrl(normalizedUrl)?.id ?? null,
+      logo_candidate: null,
+      diagnostics: `Failed to fetch URL: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  if (initial.status >= 400 && initial.status !== 401 && initial.status !== 402 && initial.status !== 403) {
+    return {
+      status: "error",
+      site_url: initial.finalUrl,
+      feed_url: null,
+      title: initial.finalUrl,
+      description: null,
+      suggested_shim_id: findShimForUrl(initial.finalUrl)?.id ?? null,
+      logo_candidate: null,
+      diagnostics: `HTTP ${initial.status} fetching ${initial.finalUrl}`,
+    };
+  }
+
+  let siteUrl = initial.finalUrl;
+  let feedUrl: string | null = null;
+  let feedBody: string | null = null;
+  let homepageHtml: string | null = null;
+  let pageTitle: string | null = null;
+  let pageDescription: string | null = null;
+
+  if (looksLikeFeed(initial.contentType, initial.html)) {
+    feedUrl = initial.finalUrl;
+    feedBody = initial.html;
+    const meta = parseFeedMetadataAndSampleLink(feedBody, feedUrl);
+    if (meta.siteUrl) {
+      siteUrl = meta.siteUrl;
+      try {
+        const home = await fetchHtmlHttp(siteUrl);
+        if (home.status < 400) homepageHtml = home.html;
+      } catch {
+        // homepage fetch is best-effort for logo extraction
+      }
+    }
+  } else {
+    homepageHtml = initial.html;
+    const { document } = parseHTML(homepageHtml);
+    pageTitle =
+      document.querySelector('meta[property="og:site_name"]')?.getAttribute("content")?.trim() ||
+      document.title?.trim() ||
+      null;
+    pageDescription =
+      document.querySelector('meta[name="description"]')?.getAttribute("content")?.trim() ||
+      document.querySelector('meta[property="og:description"]')?.getAttribute("content")?.trim() ||
+      null;
+
+    feedUrl = discoverAlternateFeedUrl(homepageHtml, initial.finalUrl);
+    if (feedUrl) {
+      try {
+        const feedRes = await fetchHtmlHttp(feedUrl);
+        if (feedRes.status < 400 && looksLikeFeed(feedRes.contentType, feedRes.html)) {
+          feedBody = feedRes.html;
+          feedUrl = feedRes.finalUrl;
+        } else {
+          feedUrl = null;
+        }
+      } catch {
+        feedUrl = null;
+      }
+    }
+  }
+
+  const logoCandidate = homepageHtml
+    ? extractLogoCandidateFromHtml(homepageHtml, siteUrl)
+    : null;
+  const matchedShim = findShimForUrl(siteUrl) ?? findShimForUrl(normalizedUrl);
+
+  if (!feedUrl || !feedBody) {
+    return {
+      status: "needs_shim",
+      site_url: siteUrl,
+      feed_url: null,
+      title: pageTitle || new URL(siteUrl).hostname,
+      description: pageDescription,
+      suggested_shim_id: matchedShim?.id ?? null,
+      logo_candidate: logoCandidate,
+      diagnostics: matchedShim
+        ? `No RSS/Atom/JSON feed found; matched registered Playwright shim '${matchedShim.id}'.`
+        : "No RSS/Atom/JSON feed discovered; site requires a custom Playwright shim.",
+    };
+  }
+
+  const feedMeta = parseFeedMetadataAndSampleLink(feedBody, feedUrl);
+  const title = feedMeta.title || pageTitle || new URL(siteUrl).hostname;
+  const description = feedMeta.description || pageDescription;
+
+  // Test one sample article for paywalls or extraction issues
+  if (feedMeta.sampleArticleUrl) {
+    try {
+      const sampleRes = await fetchHtmlHttp(feedMeta.sampleArticleUrl);
+      const extracted = extractFromHtml(
+        sampleRes.html,
+        sampleRes.finalUrl,
+        sampleRes.status,
+        feedMeta.sampleSummary ?? undefined
+      );
+      if (extracted.isPaywalled) {
+        return {
+          status: "paywalled_link_only",
+          site_url: siteUrl,
+          feed_url: feedUrl,
+          title,
+          description,
+          suggested_shim_id: null,
+          logo_candidate: logoCandidate,
+          diagnostics: `Valid feed discovered, but sample article appears paywalled (HTTP ${sampleRes.status}, ${extracted.wordCount} words).`,
+        };
+      }
+      return {
+        status: "ready",
+        site_url: siteUrl,
+        feed_url: feedUrl,
+        title,
+        description,
+        suggested_shim_id: null,
+        logo_candidate: logoCandidate,
+        diagnostics: `Valid feed discovered; sample article extracted (${extracted.wordCount} words).`,
+      };
+    } catch (err) {
+      return {
+        status: "ready",
+        site_url: siteUrl,
+        feed_url: feedUrl,
+        title,
+        description,
+        suggested_shim_id: null,
+        logo_candidate: logoCandidate,
+        diagnostics: `Valid feed discovered; sample article probe skipped (${err instanceof Error ? err.message : String(err)}).`,
+      };
+    }
+  }
+
+  return {
+    status: "ready",
+    site_url: siteUrl,
+    feed_url: feedUrl,
+    title,
+    description,
+    suggested_shim_id: null,
+    logo_candidate: logoCandidate,
+    diagnostics: "Valid feed discovered.",
+  };
+}
