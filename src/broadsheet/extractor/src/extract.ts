@@ -380,6 +380,9 @@ export function extractFromHtml(
   // Primary extractor: Defuddle (with getComputedStyle shim for linkedom)
   try {
     const { document: defDoc } = parseHTML(html);
+    for (const el of Array.from(defDoc.querySelectorAll(JUNK_SELECTORS))) {
+      el.remove();
+    }
     attachComputedStyleShim(defDoc as unknown as Document);
     const DefuddleCtor = (
       Defuddle as unknown as {
