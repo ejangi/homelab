@@ -127,6 +127,8 @@ export const App: React.FC = () => {
   const [selectedTopic, setSelectedTopic] = useState<string | null>(initialRoute.topic);
   const [topicArticles, setTopicArticles] = useState<ArticleSummaryDto[]>([]);
   const [topicAffinities, setTopicAffinities] = useState<Record<string, number>>({});
+  const [topicFilter, setTopicFilter] = useState("");
+  const [topicSort, setTopicSort] = useState<"unread" | "boosted" | "alpha">("unread");
   const [searchQuery, setSearchQuery] = useState(initialRoute.searchQuery);
   const [searchResults, setSearchResults] = useState<ArticleSummaryDto[]>([]);
 
@@ -217,10 +219,8 @@ export const App: React.FC = () => {
           if (a.entity_type === "topic") affMap[a.entity_value] = a.score;
         }
         setTopicAffinities(affMap);
-        const activeTopic = selectedTopic || list[0]?.topic || null;
-        setSelectedTopic(activeTopic);
-        if (activeTopic) {
-          const arts = await api.feedTopic(activeTopic);
+        if (selectedTopic) {
+          const arts = await api.feedTopic(selectedTopic);
           setTopicArticles(arts.articles);
         } else {
           setTopicArticles([]);
@@ -358,7 +358,7 @@ export const App: React.FC = () => {
             </button>
             <button
               className={`nav-tab ${tab === "topics" ? "active" : ""}`}
-              onClick={() => navigate("topics")}
+              onClick={() => navigate("topics", { topic: null })}
             >
               <Compass size={15} /> Topics
             </button>
@@ -451,66 +451,176 @@ export const App: React.FC = () => {
           </>
         )}
 
-        {tab === "topics" && (
+        {tab === "topics" && !selectedTopic && (
           <>
             <div className="section-header">
               <h1 className="section-title">Topics</h1>
-              <span className="section-subtitle">AI-classified editorial topics</span>
+              <span className="section-subtitle">
+                {topics.length} topics · Boost or mute topics to tune your Today feed
+              </span>
             </div>
-            <div className="chip-row">
-              {topics.map((t) => {
-                const score = topicAffinities[t.topic] ?? 0;
-                const boost = (delta: number) => {
-                  setTopicAffinities((prev) => ({
-                    ...prev,
-                    [t.topic]: (prev[t.topic] ?? 0) + delta,
-                  }));
-                  api.adjustAffinity("topic", t.topic, delta).catch(() => {});
-                };
-                return (
-                  <div
-                    key={t.topic}
-                    style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
-                  >
-                    <button
-                      className={`chip ${selectedTopic === t.topic ? "active" : ""}`}
-                      onClick={() => navigate("topics", { topic: t.topic })}
-                    >
-                      {t.topic} ({t.unread_count})
-                      {score !== 0 && (
-                        <span
-                          style={{
-                            marginLeft: 6,
-                            fontSize: "0.75rem",
-                            color: score > 0 ? "#16a34a" : "#dc2626",
-                          }}
-                        >
-                          {score > 0 ? `+${score.toFixed(1)}` : score.toFixed(1)}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      className={`btn-ghost action-btn ${score > 0 ? "is-liked pop" : ""}`}
-                      title={`More ${t.topic}`}
-                      onClick={() => boost(2)}
-                    >
-                      <ThumbsUp size={13} fill={score > 0 ? "currentColor" : "none"} />
-                    </button>
-                    <button
-                      className={`btn-ghost action-btn ${score < 0 ? "is-disliked pop" : ""}`}
-                      title={`Less ${t.topic}`}
-                      onClick={() => boost(-2)}
-                    >
-                      <ThumbsDown size={13} fill={score < 0 ? "currentColor" : "none"} />
-                    </button>
-                  </div>
-                );
-              })}
+
+            <div className="topics-toolbar">
+              <div className="search-box" style={{ flex: 1, maxWidth: 320 }}>
+                <Search size={14} color="#5c5b57" />
+                <input
+                  style={{ width: "100%" }}
+                  placeholder="Filter topics…"
+                  value={topicFilter}
+                  onChange={(e) => setTopicFilter(e.target.value)}
+                />
+              </div>
+              <div className="nav-tabs">
+                <button
+                  className={`nav-tab ${topicSort === "unread" ? "active" : ""}`}
+                  onClick={() => setTopicSort("unread")}
+                >
+                  Most Stories
+                </button>
+                <button
+                  className={`nav-tab ${topicSort === "boosted" ? "active" : ""}`}
+                  onClick={() => setTopicSort("boosted")}
+                >
+                  Boosted
+                </button>
+                <button
+                  className={`nav-tab ${topicSort === "alpha" ? "active" : ""}`}
+                  onClick={() => setTopicSort("alpha")}
+                >
+                  A–Z
+                </button>
+              </div>
             </div>
-            {topicArticles.length === 0 ? (
+
+            {viewLoading && topics.length === 0 ? (
+              <div className="topics-grid">
+                <div className="skeleton skeleton-row" />
+                <div className="skeleton skeleton-row" />
+                <div className="skeleton skeleton-row" />
+              </div>
+            ) : topics.length === 0 ? (
               <div className="empty-state">
                 No topics classified yet. Articles are tagged automatically once ingested.
               </div>
+            ) : (
+              <div className="topics-grid">
+                {[...topics]
+                  .filter((t) =>
+                    t.topic.toLowerCase().includes(topicFilter.trim().toLowerCase())
+                  )
+                  .sort((a, b) => {
+                    if (topicSort === "alpha") return a.topic.localeCompare(b.topic);
+                    if (topicSort === "boosted") {
+                      return (
+                        (topicAffinities[b.topic] ?? 0) - (topicAffinities[a.topic] ?? 0) ||
+                        b.unread_count - a.unread_count
+                      );
+                    }
+                    return b.unread_count - a.unread_count || a.topic.localeCompare(b.topic);
+                  })
+                  .map((t) => {
+                    const score = topicAffinities[t.topic] ?? 0;
+                    const boost = (delta: number) => {
+                      setTopicAffinities((prev) => ({
+                        ...prev,
+                        [t.topic]: (prev[t.topic] ?? 0) + delta,
+                      }));
+                      api.adjustAffinity("topic", t.topic, delta).catch(() => {});
+                    };
+                    return (
+                      <div key={t.topic} className="topic-card">
+                        <button
+                          type="button"
+                          className="topic-card-main"
+                          onClick={() => navigate("topics", { topic: t.topic })}
+                        >
+                          <div className="topic-card-title">{t.topic}</div>
+                          <div className="topic-card-meta">
+                            <span>{t.unread_count} unread</span>
+                            <span>·</span>
+                            <span>{t.article_count} total</span>
+                            {score !== 0 && (
+                              <span
+                                className="topic-score-pill"
+                                style={{
+                                  color: score > 0 ? "#15803d" : "#c81d25",
+                                  background: score > 0 ? "#dcfce7" : "#fdecee",
+                                }}
+                              >
+                                {score > 0 ? `+${score.toFixed(1)}` : score.toFixed(1)}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                        <div className="topic-card-actions">
+                          <button
+                            className={`btn-ghost action-btn ${score > 0 ? "is-liked pop" : ""}`}
+                            title={`More ${t.topic}`}
+                            onClick={() => boost(2)}
+                          >
+                            <ThumbsUp size={15} fill={score > 0 ? "currentColor" : "none"} />
+                          </button>
+                          <button
+                            className={`btn-ghost action-btn ${score < 0 ? "is-disliked pop" : ""}`}
+                            title={`Less ${t.topic}`}
+                            onClick={() => boost(-2)}
+                          >
+                            <ThumbsDown size={15} fill={score < 0 ? "currentColor" : "none"} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === "topics" && selectedTopic && (
+          <>
+            <div className="section-header">
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <h1 className="section-title">{selectedTopic}</h1>
+                {(() => {
+                  const score = topicAffinities[selectedTopic] ?? 0;
+                  const boost = (delta: number) => {
+                    setTopicAffinities((prev) => ({
+                      ...prev,
+                      [selectedTopic]: (prev[selectedTopic] ?? 0) + delta,
+                    }));
+                    api.adjustAffinity("topic", selectedTopic, delta).catch(() => {});
+                  };
+                  return (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <button
+                        className={`btn-ghost action-btn ${score > 0 ? "is-liked pop" : ""}`}
+                        title={`More ${selectedTopic}`}
+                        onClick={() => boost(2)}
+                      >
+                        <ThumbsUp size={16} fill={score > 0 ? "currentColor" : "none"} />
+                      </button>
+                      <button
+                        className={`btn-ghost action-btn ${score < 0 ? "is-disliked pop" : ""}`}
+                        title={`Less ${selectedTopic}`}
+                        onClick={() => boost(-2)}
+                      >
+                        <ThumbsDown size={16} fill={score < 0 ? "currentColor" : "none"} />
+                      </button>
+                    </span>
+                  );
+                })()}
+              </div>
+              <button className="btn" onClick={() => navigate("topics", { topic: null })}>
+                All Topics
+              </button>
+            </div>
+            {viewLoading && topicArticles.length === 0 ? (
+              <div className="magazine-stack">
+                <div className="skeleton skeleton-row" />
+                <div className="skeleton skeleton-row" />
+              </div>
+            ) : topicArticles.length === 0 ? (
+              <div className="empty-state">No articles found for this topic.</div>
             ) : (
               <div className="compact-list">
                 {topicArticles.map((a) => (
