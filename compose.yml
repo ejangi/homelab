@@ -148,9 +148,11 @@ services:
     networks:
       - n8n_backend
 
-  # POSTGRES SERVICE
+  # POSTGRES SERVICE (postgres:17.12-alpine + pgvector for Broadsheet)
   postgres:
-    image: postgres:17.12-alpine
+    build:
+      context: ./src/postgres
+    image: n8n-postgres-pgvector:17.12-alpine
     container_name: n8n_postgres
     restart: unless-stopped
     environment:
