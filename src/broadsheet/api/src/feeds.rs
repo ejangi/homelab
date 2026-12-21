@@ -956,16 +956,29 @@ async fn extract_single_queued_article(
             None
         }
         Err(e) => {
-            warn!(domain = %item.extract_domain, error = %e, "Extractor unreachable");
-            apply_domain_backoff(&state.pool, &item.extract_domain, 503).await;
-            None
+            // Local sidecar restart/unreachable — do NOT penalize the remote website's rate limit
+            warn!(domain = %item.extract_domain, error = %e, "Extractor sidecar temporarily unreachable; retrying shortly");
+            let _ = sqlx::query(
+                "UPDATE broadsheet_articles SET extract_next_retry_at = now() + interval '5 seconds' WHERE id = $1",
+            )
+            .bind(item.id)
+            .execute(&state.pool)
+            .await;
+            return Ok(false);
         }
     };
 
     if let Some(ext) = ext {
         let mut title = item.title;
-        if !ext.title.trim().is_empty() {
-            title = ext.title;
+        let ext_title = ext.title.trim();
+        let is_bad_title = ext_title.is_empty()
+            || ext_title.starts_with("http://")
+            || ext_title.starts_with("https://")
+            || ext_title.to_lowercase().starts_with("just a moment")
+            || ext_title.to_lowercase().starts_with("access denied")
+            || ext_title.eq_ignore_ascii_case("403 forbidden");
+        if !is_bad_title {
+            title = ext_title.to_string();
         }
         let author = item.author.or(ext.author);
         let is_paywalled = ext.is_paywalled;

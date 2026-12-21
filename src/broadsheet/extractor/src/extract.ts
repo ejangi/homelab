@@ -224,7 +224,11 @@ const JUNK_SELECTORS = [
 ].join(", ");
 
 function attachComputedStyleShim(doc: Document) {
-  const view = (doc as unknown as { defaultView?: Record<string, unknown> }).defaultView;
+  const docAny = doc as unknown as Record<string, unknown>;
+  if (!docAny.styleSheets) {
+    docAny.styleSheets = [];
+  }
+  const view = docAny.defaultView as Record<string, unknown> | undefined;
   if (view && typeof view.getComputedStyle !== "function") {
     view.getComputedStyle = () => ({
       display: "block",
@@ -404,7 +408,7 @@ export function extractFromHtml(
     document.querySelector('meta[property="og:title"]')?.getAttribute("content")?.trim() ||
     document.querySelector("h1")?.textContent?.trim() ||
     document.title?.trim() ||
-    url;
+    "";
   let author =
     document.querySelector('meta[name="author"]')?.getAttribute("content")?.trim() ||
     jsonLd.author;
