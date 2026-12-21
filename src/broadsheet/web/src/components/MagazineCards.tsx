@@ -41,6 +41,23 @@ const ClusterSiblings: React.FC<{
   );
 };
 
+function cleanPreviewText(raw: string | null | undefined, maxLen = 220): string | null {
+  if (!raw) return null;
+  const withoutBlocks = raw
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, " ");
+  let text = withoutBlocks;
+  if (/<[a-z][\s\S]*?>/i.test(withoutBlocks) || /&[#a-z0-9]+;/i.test(withoutBlocks)) {
+    const doc = new DOMParser().parseFromString(withoutBlocks, "text/html");
+    text = doc.body.textContent || "";
+  }
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) return null;
+  if (normalized.length <= maxLen) return normalized;
+  return `${normalized.slice(0, maxLen).replace(/\s+\S*$/, "").trimEnd()}…`;
+}
+
 export const MagazineBlockView: React.FC<{
   block: MagazineBlockDto;
   onOpen: (a: ArticleSummaryDto) => void;
@@ -71,8 +88,10 @@ export const MagazineBlockView: React.FC<{
             )}
           </div>
           <h2 className="hero-title">{a.title}</h2>
-          {(a.editorial_blurb || a.summary_raw) && (
-            <p className="hero-blurb">{a.editorial_blurb || a.summary_raw}</p>
+          {cleanPreviewText(a.editorial_blurb || a.summary_raw, 240) && (
+            <p className="hero-blurb">
+              {cleanPreviewText(a.editorial_blurb || a.summary_raw, 240)}
+            </p>
           )}
           <div style={{ display: "flex", gap: 12, alignItems: "center", fontSize: "0.82rem", opacity: 0.85 }}>
             <span>{formatRelativeTime(a.published_at)}</span>
@@ -119,8 +138,10 @@ export const MagazineBlockView: React.FC<{
           {a.reason_badge && <span className="badge badge-dark">{a.reason_badge}</span>}
         </div>
         <h3 className="card-title">{a.title}</h3>
-        {(a.editorial_blurb || a.summary_raw) && (
-          <p className="card-blurb">{a.editorial_blurb || a.summary_raw}</p>
+        {cleanPreviewText(a.editorial_blurb || a.summary_raw, 260) && (
+          <p className="card-blurb">
+            {cleanPreviewText(a.editorial_blurb || a.summary_raw, 260)}
+          </p>
         )}
         <div style={{ marginTop: 12, fontSize: "0.8rem", opacity: 0.85 }}>
           {formatRelativeTime(a.published_at)} · {Math.max(1, Math.round(a.expected_read_seconds / 60))} min read
@@ -168,8 +189,10 @@ export const EditorialCard: React.FC<CardActionsProps> = ({
         {a.is_paywalled && <Lock size={13} color="#5c5b57" />}
       </div>
       <h3 className="card-title">{a.title}</h3>
-      {(a.editorial_blurb || a.summary_raw) && (
-        <p className="card-blurb">{a.editorial_blurb || a.summary_raw}</p>
+      {cleanPreviewText(a.editorial_blurb || a.summary_raw, 180) && (
+        <p className="card-blurb">
+          {cleanPreviewText(a.editorial_blurb || a.summary_raw, 180)}
+        </p>
       )}
       <div className="card-meta" onClick={(e) => e.stopPropagation()}>
         <span>

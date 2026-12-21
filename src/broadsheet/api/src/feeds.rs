@@ -656,7 +656,9 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
                 let summary_raw = entry
                     .summary
                     .map(|s| s.content)
-                    .or_else(|| entry.content.and_then(|c| c.body));
+                    .or_else(|| entry.content.and_then(|c| c.body))
+                    .map(|raw| sanitize_summary_text(&raw, 400))
+                    .filter(|s| !s.is_empty());
 
                 let mut imgs = Vec::new();
                 for media in &entry.media {
@@ -775,6 +777,32 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
         info!(feed_id = %feed_id, ingested = ingested, "Polled feed and queued new articles for horizontal extraction");
     }
     Ok(ingested)
+}
+
+fn sanitize_summary_text(raw: &str, max_chars: usize) -> String {
+    let re_blocks = regex::Regex::new(r"(?is)<(script|style|iframe)\b[^>]*>.*?</(script|style|iframe)>").unwrap();
+    let re_tags = regex::Regex::new(r"(?s)<[^>]+>").unwrap();
+    let no_blocks = re_blocks.replace_all(raw, " ");
+    let no_tags = re_tags.replace_all(&no_blocks, " ");
+    let decoded = no_tags
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">");
+    let collapsed = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        collapsed
+    } else {
+        let mut s: String = collapsed.chars().take(max_chars).collect();
+        if let Some(idx) = s.rfind(' ') {
+            s.truncate(idx);
+        }
+        s.push('…');
+        s
+    }
 }
 
 fn domain_of(raw_url: &str) -> String {
