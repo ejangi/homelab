@@ -1,17 +1,114 @@
 import { startRegistration } from "@simplewebauthn/browser";
-import { KeyRound, RotateCcw, Save } from "lucide-react";
+import {
+  KeyRound,
+  Plus,
+  RotateCcw,
+  Save,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  X,
+} from "lucide-react";
 import React, { useEffect, useState } from "react";
-import { api, type ProfileMemoryResponse } from "../api/client";
+import { api, type AffinityDto, type ProfileMemoryResponse } from "../api/client";
+import type { ReaderPrefs } from "./ReaderModal";
 
-export const InterestProfile: React.FC = () => {
+interface Props {
+  readerPrefs: ReaderPrefs;
+  onChangeReaderPrefs: (next: ReaderPrefs) => void;
+}
+
+const TagEditor: React.FC<{
+  label: string;
+  hint: string;
+  placeholder: string;
+  items: string[];
+  onChange: (next: string[]) => void;
+}> = ({ label, hint, placeholder, items, onChange }) => {
+  const [draft, setDraft] = useState("");
+
+  const add = () => {
+    const clean = draft.trim();
+    if (!clean) return;
+    if (!items.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      onChange([...items, clean]);
+    }
+    setDraft("");
+  };
+
+  return (
+    <div style={{ marginBottom: 18 }}>
+      <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: 2 }}>
+        {label}
+      </label>
+      <p style={{ margin: "0 0 8px", fontSize: "0.8rem", color: "var(--text-muted)" }}>{hint}</p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+        {items.length === 0 ? (
+          <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", fontStyle: "italic" }}>
+            None added yet
+          </span>
+        ) : (
+          items.map((item) => (
+            <span key={item} className="dossier-tag">
+              {item}
+              <button
+                type="button"
+                className="dossier-tag-remove"
+                aria-label={`Remove ${item}`}
+                onClick={() => onChange(items.filter((x) => x !== item))}
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))
+        )}
+      </div>
+      <div style={{ display: "flex", gap: 6 }}>
+        <input
+          className="input"
+          placeholder={placeholder}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="btn" onClick={add}>
+          <Plus size={14} /> Add
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const ENTITY_LABELS: Record<string, string> = {
+  topic: "Topics",
+  feed: "Publications",
+  author: "Authors",
+  story_type: "Story Formats",
+};
+
+export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPrefs }) => {
   const [memory, setMemory] = useState<ProfileMemoryResponse | null>(null);
-  const [dossierText, setDossierText] = useState("{}");
+  const [coreInterests, setCoreInterests] = useState<string[]>([]);
+  const [preferredAngles, setPreferredAngles] = useState<string[]>([]);
+  const [turnOffs, setTurnOffs] = useState<string[]>([]);
+  const [editorialNote, setEditorialNote] = useState("");
+  const [affinityFilter, setAffinityFilter] = useState<string>("all");
+  const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 
   const load = async () => {
     const data = await api.getMemory();
     setMemory(data);
-    setDossierText(JSON.stringify(data.dossier, null, 2));
+    const d = data.dossier || {};
+    setCoreInterests(Array.isArray(d.core_interests) ? d.core_interests.map(String) : []);
+    setPreferredAngles(Array.isArray(d.preferred_angles) ? d.preferred_angles.map(String) : []);
+    setTurnOffs(Array.isArray(d.turn_offs) ? d.turn_offs.map(String) : []);
+    setEditorialNote(typeof d.editorial_note === "string" ? d.editorial_note : "");
   };
 
   useEffect(() => {
@@ -19,21 +116,75 @@ export const InterestProfile: React.FC = () => {
   }, []);
 
   const handleSaveDossier = async () => {
+    setSaving(true);
     try {
-      const parsed = JSON.parse(dossierText);
-      const updated = await api.updateDossier(parsed);
+      const updated = await api.updateDossier({
+        core_interests: coreInterests,
+        preferred_angles: preferredAngles,
+        turn_offs: turnOffs,
+        editorial_note: editorialNote.trim(),
+      });
       setMemory(updated);
-      setStatus("Saved editorial dossier.");
+      setStatus("Saved your editorial taste preferences.");
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : "Invalid JSON");
+      setStatus(err instanceof Error ? err.message : "Failed to save preferences");
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleResetDossier = async () => {
-    const updated = await api.updateDossier({});
+    const updated = await api.updateDossier({
+      core_interests: [],
+      preferred_angles: [],
+      turn_offs: [],
+      editorial_note: "",
+    });
     setMemory(updated);
-    setDossierText("{}");
-    setStatus("Reset editorial dossier.");
+    setCoreInterests([]);
+    setPreferredAngles([]);
+    setTurnOffs([]);
+    setEditorialNote("");
+    setStatus("Reset editorial taste dossier to default.");
+  };
+
+  const handleAdjustAffinity = async (aff: AffinityDto, delta: number) => {
+    const nextScore = aff.score + delta;
+    setMemory((prev) =>
+      prev
+        ? {
+            ...prev,
+            affinities: prev.affinities.map((a) =>
+              a.entity_type === aff.entity_type && a.entity_value === aff.entity_value
+                ? { ...a, score: nextScore }
+                : a
+            ),
+          }
+        : prev
+    );
+    try {
+      await api.adjustAffinity(
+        aff.entity_type as "feed" | "topic" | "author" | "story_type",
+        aff.entity_value,
+        delta
+      );
+    } catch {
+      load().catch(() => {});
+    }
+  };
+
+  const handleDeleteAffinity = async (aff: AffinityDto) => {
+    setMemory((prev) =>
+      prev
+        ? {
+            ...prev,
+            affinities: prev.affinities.filter(
+              (a) => !(a.entity_type === aff.entity_type && a.entity_value === aff.entity_value)
+            ),
+          }
+        : prev
+    );
+    await api.deleteAffinity(aff.entity_type, aff.entity_value).catch(() => {});
   };
 
   const handleAddPasskey = async () => {
@@ -49,70 +200,265 @@ export const InterestProfile: React.FC = () => {
     }
   };
 
+  const visibleAffinities = (memory?.affinities || []).filter(
+    (a) => affinityFilter === "all" || a.entity_type === affinityFilter
+  );
+
   return (
-    <div>
+    <div className="settings-stack">
       <div className="section-header">
-        <h1 className="section-title">Interest Profile</h1>
+        <div>
+          <h1 className="section-title">Settings &amp; Preferences</h1>
+          <span className="section-subtitle">
+            Reading appearance, AI curation preferences, and passkey devices
+          </span>
+        </div>
         <button className="btn" onClick={handleAddPasskey}>
           <KeyRound size={15} /> Add Passkey Device
         </button>
       </div>
 
       {status && (
-        <div style={{ padding: 12, borderRadius: 10, background: "var(--surface)", border: "1px solid var(--border)", marginBottom: 16 }}>
-          {status}
+        <div
+          style={{
+            padding: "10px 14px",
+            borderRadius: 10,
+            background: "#dcfce7",
+            color: "#166534",
+            fontSize: "0.875rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <span>{status}</span>
+          <button className="btn-ghost" onClick={() => setStatus(null)}>
+            <X size={14} />
+          </button>
         </div>
       )}
 
-      <div className="grid-pair">
-        <section style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 14, padding: 20 }}>
-          <h3 style={{ marginTop: 0, fontFamily: "var(--serif)" }}>Layer 2 — Entity Affinities</h3>
-          {!memory || memory.affinities.length === 0 ? (
-            <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-              Read, bookmark, or rate articles to build your personalized affinity profile.
-            </p>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {memory.affinities.map((aff) => (
-                <div
-                  key={`${aff.entity_type}:${aff.entity_value}`}
-                  style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.875rem" }}
+      {/* 1. Reading Appearance */}
+      <section className="settings-card">
+        <h2 className="settings-card-title">Reading Appearance</h2>
+        <p className="settings-card-desc">
+          Applies to all articles you open in the reader modal.
+        </p>
+
+        <div className="appearance-controls">
+          <div>
+            <label style={{ display: "block", fontWeight: 600, fontSize: "0.88rem", marginBottom: 8 }}>
+              Reader Theme
+            </label>
+            <div style={{ display: "flex", gap: 10 }}>
+              {(
+                [
+                  { id: "light", label: "Light", bg: "#ffffff", fg: "#141413" },
+                  { id: "sepia", label: "Sepia", bg: "#f5eedc", fg: "#2b2318" },
+                  { id: "dark", label: "Dark", bg: "#141517", fg: "#e6e7ea" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`theme-swatch ${readerPrefs.theme === t.id ? "active" : ""}`}
+                  style={{ background: t.bg, color: t.fg }}
+                  onClick={() => onChangeReaderPrefs({ ...readerPrefs, theme: t.id })}
                 >
-                  <span>
-                    <span className="badge" style={{ marginRight: 8 }}>{aff.entity_type}</span>
-                    {aff.entity_value}
-                  </span>
-                  <strong style={{ color: aff.score >= 0 ? "#15803d" : "#b91c1c" }}>
-                    {aff.score >= 0 ? `+${aff.score.toFixed(2)}` : aff.score.toFixed(2)}
-                  </strong>
-                </div>
+                  Aa · {t.label}
+                </button>
               ))}
             </div>
-          )}
-        </section>
+          </div>
 
-        <section style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 14, padding: 20 }}>
-          <h3 style={{ marginTop: 0, fontFamily: "var(--serif)" }}>Layer 3 — Editorial Taste Dossier</h3>
-          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-            Events since last Gemma 4 refresh: <strong>{memory?.events_since_refresh ?? 0}</strong> / 25
+          <div style={{ minWidth: 240, flex: 1 }}>
+            <label style={{ display: "block", fontWeight: 600, fontSize: "0.88rem", marginBottom: 8 }}>
+              Article Font Size: <strong>{readerPrefs.fontSize}px</strong>
+            </label>
+            <input
+              type="range"
+              min={15}
+              max={26}
+              step={1}
+              value={readerPrefs.fontSize}
+              onChange={(e) =>
+                onChangeReaderPrefs({ ...readerPrefs, fontSize: Number(e.target.value) })
+              }
+              style={{ width: "100%", accentColor: "var(--accent)" }}
+            />
+          </div>
+        </div>
+
+        <div className={`reader-preview theme-${readerPrefs.theme}`}>
+          <div className="reader-prose" style={{ fontSize: `${readerPrefs.fontSize}px` }}>
+            <p>
+              This is how articles will look with <strong>bold emphasis</strong>,{" "}
+              <em>italic nuance</em>, and{" "}
+              <a href="#preview" onClick={(e) => e.preventDefault()}>
+                clickable reference links
+              </a>
+              .
+            </p>
+            <blockquote>
+              “Well-set typography lets you scan long-form reporting effortlessly without fighting
+              the page.”
+            </blockquote>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Editorial Taste Dossier */}
+      <section className="settings-card">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
+          <h2 className="settings-card-title">Editorial Taste Dossier</h2>
+          <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+            Auto-refreshes with Gemma 4 every 25 interactions ({memory?.events_since_refresh ?? 0} / 25)
+          </span>
+        </div>
+        <p className="settings-card-desc">
+          Guide how Broadsheet and Gemma 4 rank your <strong>Today</strong> edition. Add topics you
+          want prioritized, angles you enjoy, or things to filter down.
+        </p>
+
+        <TagEditor
+          label="Core Interests"
+          hint="Topics and domains you want surfaced near the top of Today."
+          placeholder="e.g. Cybersecurity, Formula 1, Guitar Gear, Self-hosted Linux"
+          items={coreInterests}
+          onChange={setCoreInterests}
+        />
+
+        <TagEditor
+          label="Preferred Angles"
+          hint="Styles of journalism you prefer."
+          placeholder="e.g. Deep technical dives, Australian local impact, Long-form reviews"
+          items={preferredAngles}
+          onChange={setPreferredAngles}
+        />
+
+        <TagEditor
+          label="Turn-offs"
+          hint="Patterns or subjects you want pushed down."
+          placeholder="e.g. Clickbait listicles, Celebrity gossip, Transfer rumours"
+          items={turnOffs}
+          onChange={setTurnOffs}
+        />
+
+        <div style={{ marginBottom: 16 }}>
+          <label style={{ display: "block", fontWeight: 600, fontSize: "0.9rem", marginBottom: 4 }}>
+            Editorial Note
+          </label>
+          <p style={{ margin: "0 0 8px", fontSize: "0.8rem", color: "var(--text-muted)" }}>
+            Plain-English guidance passed directly to Gemma 4 when re-ranking your top stories.
           </p>
           <textarea
             className="input"
-            rows={12}
-            style={{ fontFamily: "monospace", fontSize: "0.82rem" }}
-            value={dossierText}
-            onChange={(e) => setDossierText(e.target.value)}
+            rows={3}
+            placeholder="e.g. Prioritize deep engineering, Australian tech/local news, and Formula 1 analysis over short press releases."
+            value={editorialNote}
+            onChange={(e) => setEditorialNote(e.target.value)}
           />
-          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-            <button className="btn btn-primary" onClick={handleSaveDossier}>
-              <Save size={14} /> Save Dossier
+        </div>
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn btn-primary" onClick={handleSaveDossier} disabled={saving}>
+            <Save size={14} /> {saving ? "Saving…" : "Save Preferences"}
+          </button>
+          <button className="btn" onClick={handleResetDossier}>
+            <RotateCcw size={14} /> Reset
+          </button>
+        </div>
+      </section>
+
+      {/* 3. Learned Affinities */}
+      <section className="settings-card">
+        <h2 className="settings-card-title">Learned Affinities</h2>
+        <p className="settings-card-desc">
+          Automatically learned from your reads, bookmarks, and thumbs up/down ratings (decays
+          gradually over 14 days). Boost, demote, or remove any item directly.
+        </p>
+
+        <div className="nav-tabs" style={{ marginBottom: 16, width: "fit-content" }}>
+          {(["all", "topic", "feed", "author", "story_type"] as const).map((k) => (
+            <button
+              key={k}
+              className={`nav-tab ${affinityFilter === k ? "active" : ""}`}
+              onClick={() => setAffinityFilter(k)}
+            >
+              {k === "all" ? "All" : ENTITY_LABELS[k]}
             </button>
-            <button className="btn" onClick={handleResetDossier}>
-              <RotateCcw size={14} /> Reset
-            </button>
+          ))}
+        </div>
+
+        {visibleAffinities.length === 0 ? (
+          <p style={{ color: "var(--text-muted)", fontSize: "0.9rem", margin: 0 }}>
+            No learned signals in this category yet. Read, bookmark, or rate articles and topics to
+            build your profile.
+          </p>
+        ) : (
+          <div className="affinity-list">
+            {visibleAffinities.map((aff) => {
+              const pct = Math.min(100, Math.round((Math.abs(aff.score) / 6) * 100));
+              const positive = aff.score >= 0;
+              return (
+                <div
+                  key={`${aff.entity_type}:${aff.entity_value}`}
+                  className="affinity-row"
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span className="badge">{ENTITY_LABELS[aff.entity_type] || aff.entity_type}</span>
+                      <strong style={{ fontSize: "0.92rem" }}>{aff.display_label}</strong>
+                    </div>
+                    <div className="affinity-bar-track">
+                      <div
+                        className="affinity-bar-fill"
+                        style={{
+                          width: `${Math.max(8, pct)}%`,
+                          background: positive ? "#16a34a" : "#dc2626",
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <strong
+                    style={{
+                      minWidth: 52,
+                      textAlign: "right",
+                      fontSize: "0.85rem",
+                      color: positive ? "#15803d" : "#c81d25",
+                    }}
+                  >
+                    {positive ? `+${aff.score.toFixed(1)}` : aff.score.toFixed(1)}
+                  </strong>
+                  <div style={{ display: "inline-flex", gap: 4 }}>
+                    <button
+                      className="btn-ghost action-btn"
+                      title="Boost (+1)"
+                      onClick={() => handleAdjustAffinity(aff, 1)}
+                    >
+                      <ThumbsUp size={14} />
+                    </button>
+                    <button
+                      className="btn-ghost action-btn"
+                      title="Demote (-1)"
+                      onClick={() => handleAdjustAffinity(aff, -1)}
+                    >
+                      <ThumbsDown size={14} />
+                    </button>
+                    <button
+                      className="btn-ghost action-btn"
+                      title="Remove affinity"
+                      onClick={() => handleDeleteAffinity(aff)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </section>
-      </div>
+        )}
+      </section>
     </div>
   );
 };

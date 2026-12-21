@@ -239,6 +239,7 @@ pub struct DeltaSyncResponse {
 pub struct AffinityDto {
     pub entity_type: String,
     pub entity_value: String,
+    pub display_label: String,
     pub score: f32,
     pub last_updated_at: DateTime<Utc>,
 }

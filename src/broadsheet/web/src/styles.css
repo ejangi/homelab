@@ -585,7 +585,120 @@ button {
 
 .reader-prose {
   font-family: var(--serif);
-  line-height: 1.72;
+  line-height: 1.74;
+}
+
+.reader-prose a {
+  color: #b42318;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+  transition: opacity 0.12s ease;
+}
+
+.reader-prose a:hover {
+  opacity: 0.78;
+}
+
+.theme-dark .reader-prose a {
+  color: #f87171;
+}
+
+.theme-sepia .reader-prose a {
+  color: #9a3412;
+}
+
+.reader-prose strong,
+.reader-prose b {
+  font-weight: 700;
+}
+
+.reader-prose em,
+.reader-prose i {
+  font-style: italic;
+}
+
+.reader-prose h2,
+.reader-prose h3,
+.reader-prose h4 {
+  font-family: var(--serif);
+  line-height: 1.25;
+  margin: 1.5em 0 0.6em;
+  font-weight: 700;
+}
+
+.reader-prose h2 {
+  font-size: 1.4em;
+}
+
+.reader-prose h3 {
+  font-size: 1.2em;
+}
+
+.reader-prose blockquote {
+  margin: 1.4em 0;
+  padding: 14px 20px;
+  border-left: 3.5px solid var(--accent);
+  background: rgba(200, 29, 37, 0.05);
+  border-radius: 0 10px 10px 0;
+  font-style: italic;
+  font-size: 1.04em;
+}
+
+.theme-dark .reader-prose blockquote {
+  background: rgba(255, 255, 255, 0.05);
+  border-left-color: #f87171;
+}
+
+.theme-sepia .reader-prose blockquote {
+  background: rgba(154, 52, 18, 0.07);
+  border-left-color: #9a3412;
+}
+
+.reader-prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.reader-prose ul,
+.reader-prose ol {
+  margin: 0 0 1.2em;
+  padding-left: 1.5em;
+}
+
+.reader-prose li {
+  margin-bottom: 0.45em;
+}
+
+.reader-prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86em;
+  background: rgba(0, 0, 0, 0.06);
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+
+.theme-dark .reader-prose code {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.reader-prose pre {
+  overflow-x: auto;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.06);
+  margin: 1.2em 0;
+}
+
+.reader-prose figure {
+  margin: 1.4em 0;
+}
+
+.reader-prose figcaption {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  opacity: 0.72;
+  margin-top: 6px;
+  font-style: italic;
 }
 
 .reader-prose img {
@@ -797,4 +910,121 @@ button {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+/* Settings & Preferences */
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  box-shadow: var(--shadow);
+}
+
+.settings-card-title {
+  margin: 0 0 4px;
+  font-family: var(--serif);
+  font-size: 1.35rem;
+}
+
+.settings-card-desc {
+  margin: 0 0 18px;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.appearance-controls {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.theme-swatch {
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 16px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  transition: border-color 0.12s ease, transform 0.12s ease;
+}
+
+.theme-swatch.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(200, 29, 37, 0.18);
+}
+
+.reader-preview {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 22px;
+}
+
+.reader-preview.theme-sepia {
+  background: #f5eedc;
+  color: #2b2318;
+}
+
+.reader-preview.theme-dark {
+  background: #141517;
+  color: #e6e7ea;
+}
+
+.dossier-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.dossier-tag-remove {
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+.dossier-tag-remove:hover {
+  color: var(--accent);
+}
+
+.affinity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.affinity-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.affinity-bar-track {
+  height: 5px;
+  background: var(--surface-subtle);
+  border-radius: 999px;
+  margin-top: 6px;
+  overflow: hidden;
+  max-width: 240px;
+}
+
+.affinity-bar-fill {
+  height: 100%;
+  border-radius: 999px;
 }

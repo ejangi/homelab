@@ -29,7 +29,7 @@ import { AuthView } from "./components/AuthView";
 import { InterestProfile } from "./components/InterestProfile";
 import { CompactArticleRow, MagazineBlockView } from "./components/MagazineCards";
 import { PublisherMark } from "./components/PublisherMark";
-import { ReaderModal } from "./components/ReaderModal";
+import { ReaderModal, type ReaderPrefs } from "./components/ReaderModal";
 
 type Tab = "today" | "topics" | "channels" | "chronological" | "profile" | "search";
 
@@ -112,8 +112,38 @@ function buildRoutePath(
   }
 }
 
+const READER_PREFS_KEY = "broadsheet_reader_prefs";
+
+function loadReaderPrefs(): ReaderPrefs {
+  try {
+    const raw = localStorage.getItem(READER_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const theme =
+        parsed.theme === "sepia" || parsed.theme === "dark" ? parsed.theme : "light";
+      const fontSize =
+        typeof parsed.fontSize === "number" && parsed.fontSize >= 15 && parsed.fontSize <= 26
+          ? parsed.fontSize
+          : 19;
+      return { theme, fontSize };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { theme: "light", fontSize: 19 };
+}
+
 export const App: React.FC = () => {
   const initialRoute = parseLocation();
+  const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(loadReaderPrefs);
+  const updateReaderPrefs = useCallback((next: ReaderPrefs) => {
+    setReaderPrefs(next);
+    try {
+      localStorage.setItem(READER_PREFS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [user, setUser] = useState<UserInfo | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [tab, setTab] = useState<Tab>(initialRoute.tab);
@@ -820,12 +850,18 @@ export const App: React.FC = () => {
           </>
         )}
 
-        {tab === "profile" && <InterestProfile />}
+        {tab === "profile" && (
+          <InterestProfile
+            readerPrefs={readerPrefs}
+            onChangeReaderPrefs={updateReaderPrefs}
+          />
+        )}
       </main>
 
       {openArticleId && (
         <ReaderModal
           articleId={openArticleId}
+          readerPrefs={readerPrefs}
           onClose={() => openModalArticle(null)}
           onOpenArticle={(id) => openModalArticle(id)}
           onStateChanged={() => loadCurrentView().catch(() => {})}

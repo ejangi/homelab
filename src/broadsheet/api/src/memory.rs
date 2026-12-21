@@ -401,11 +401,22 @@ pub async fn get_profile_memory(
 ) -> AppResult<Json<ProfileMemoryResponse>> {
     let aff_rows = sqlx::query(
         r#"
-        SELECT entity_type, entity_value, score, last_updated_at
-        FROM broadsheet_user_affinities
-        WHERE user_id = $1
-        ORDER BY abs(score) DESC
-        LIMIT 40
+        SELECT ua.entity_type,
+               ua.entity_value,
+               COALESCE(
+                   CASE WHEN ua.entity_type = 'feed' THEN COALESCE(us.custom_title, f.title) ELSE NULL END,
+                   ua.entity_value
+               ) AS display_label,
+               ua.score,
+               ua.last_updated_at
+        FROM broadsheet_user_affinities ua
+        LEFT JOIN broadsheet_feeds f
+            ON ua.entity_type = 'feed' AND f.id::text = ua.entity_value
+        LEFT JOIN broadsheet_user_subscriptions us
+            ON ua.entity_type = 'feed' AND us.feed_id = f.id AND us.user_id = ua.user_id
+        WHERE ua.user_id = $1
+        ORDER BY abs(ua.score) DESC
+        LIMIT 60
         "#,
     )
     .bind(auth.user.id)
@@ -417,6 +428,7 @@ pub async fn get_profile_memory(
         .map(|r| AffinityDto {
             entity_type: r.get("entity_type"),
             entity_value: r.get("entity_value"),
+            display_label: r.get("display_label"),
             score: r.get("score"),
             last_updated_at: r.get("last_updated_at"),
         })
@@ -523,10 +535,43 @@ pub async fn adjust_affinity(
     .fetch_one(&state.pool)
     .await?;
 
+    let display_label: String = if req.entity_type == "feed" {
+        sqlx::query_scalar("SELECT title FROM broadsheet_feeds WHERE id::text = $1")
+            .bind(val)
+            .fetch_optional(&state.pool)
+            .await?
+            .unwrap_or_else(|| val.to_string())
+    } else {
+        val.to_string()
+    };
+
     Ok(Json(AffinityDto {
         entity_type: row.get("entity_type"),
         entity_value: row.get("entity_value"),
+        display_label,
         score: row.get("score"),
         last_updated_at: row.get("last_updated_at"),
     }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct DeleteAffinityRequest {
+    pub entity_type: String,
+    pub entity_value: String,
+}
+
+pub async fn delete_affinity(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<DeleteAffinityRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    sqlx::query(
+        "DELETE FROM broadsheet_user_affinities WHERE user_id = $1 AND entity_type = $2 AND entity_value = $3",
+    )
+    .bind(auth.user.id)
+    .bind(&req.entity_type)
+    .bind(&req.entity_value)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }

@@ -16,8 +16,14 @@ import {
 } from "../api/client";
 import { PublisherMark } from "./PublisherMark";
 
+export interface ReaderPrefs {
+  theme: "light" | "sepia" | "dark";
+  fontSize: number;
+}
+
 interface Props {
   articleId: string;
+  readerPrefs: ReaderPrefs;
   onClose: () => void;
   onOpenArticle: (id: string) => void;
   onStateChanged: () => void;
@@ -66,15 +72,15 @@ function stripLeadingHeroImage(html: string, hasHeroHeader: boolean): string {
 
 export const ReaderModal: React.FC<Props> = ({
   articleId,
+  readerPrefs,
   onClose,
   onOpenArticle,
   onStateChanged,
 }) => {
   const [article, setArticle] = useState<ArticleDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
-  const [theme, setTheme] = useState<"light" | "sepia" | "dark">("light");
-  const [fontSize, setFontSize] = useState(19);
   const [copied, setCopied] = useState(false);
+  const { theme, fontSize } = readerPrefs;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const maxScrollRef = useRef(0);
@@ -193,45 +199,46 @@ export const ReaderModal: React.FC<Props> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="reader-toolbar">
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <button className="btn" onClick={() => setFontSize((s) => Math.max(15, s - 2))}>
-              A-
-            </button>
-            <button className="btn" onClick={() => setFontSize((s) => Math.min(26, s + 2))}>
-              A+
-            </button>
-            <button className="btn" onClick={() => setTheme("light")}>
-              Light
-            </button>
-            <button className="btn" onClick={() => setTheme("sepia")}>
-              Sepia
-            </button>
-            <button className="btn" onClick={() => setTheme("dark")}>
-              Dark
-            </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            {article && (
+              <PublisherMark
+                title={article.feed_title}
+                logoUrl={article.feed_logo_url}
+                logoFormat={article.feed_logo_format}
+                onDark={theme === "dark"}
+              />
+            )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             {article && (
               <>
                 <button
-                  className="btn"
+                  className={`btn-ghost action-btn ${article.explicit_feedback > 0 ? "is-liked pop" : ""}`}
                   title="Suggest More"
-                  onClick={() => handleFeedback(2)}
-                  style={{ color: article.explicit_feedback > 0 ? "var(--accent)" : undefined }}
+                  onClick={() => handleFeedback(article.explicit_feedback > 0 ? 0 : 2)}
                 >
-                  <ThumbsUp size={15} />
+                  <ThumbsUp
+                    size={16}
+                    fill={article.explicit_feedback > 0 ? "currentColor" : "none"}
+                  />
                 </button>
                 <button
-                  className="btn"
+                  className={`btn-ghost action-btn ${article.explicit_feedback < 0 ? "is-disliked pop" : ""}`}
                   title="Suggest Less"
-                  onClick={() => handleFeedback(-2)}
-                  style={{ color: article.explicit_feedback < 0 ? "var(--accent)" : undefined }}
+                  onClick={() => handleFeedback(article.explicit_feedback < 0 ? 0 : -2)}
                 >
-                  <ThumbsDown size={15} />
+                  <ThumbsDown
+                    size={16}
+                    fill={article.explicit_feedback < 0 ? "currentColor" : "none"}
+                  />
                 </button>
-                <button className="btn" title="Bookmark" onClick={handleBookmark}>
+                <button
+                  className={`btn-ghost action-btn ${article.bookmarked_at ? "is-bookmarked pop" : ""}`}
+                  title="Bookmark"
+                  onClick={handleBookmark}
+                >
                   <Bookmark
-                    size={15}
+                    size={16}
                     fill={article.bookmarked_at ? "currentColor" : "none"}
                   />
                 </button>
@@ -244,6 +251,7 @@ export const ReaderModal: React.FC<Props> = ({
                   href={article.canonical_url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  title="Open original website"
                 >
                   <ExternalLink size={15} />
                 </a>

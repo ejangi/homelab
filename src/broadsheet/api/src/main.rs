@@ -223,7 +223,10 @@ async fn main() -> anyhow::Result<()> {
                 .route("/sync/events", post(sync::ingest_sync_events))
                 .route("/profile/memory", get(memory::get_profile_memory))
                 .route("/profile/memory/dossier", patch(memory::update_profile_dossier))
-                .route("/profile/memory/affinity", post(memory::adjust_affinity));
+                .route(
+                    "/profile/memory/affinity",
+                    post(memory::adjust_affinity).delete(memory::delete_affinity),
+                );
 
             let app = Router::new()
                 .route("/healthz", get(healthz))

@@ -125,6 +125,7 @@ export interface TopicSummaryDto {
 export interface AffinityDto {
   entity_type: string;
   entity_value: string;
+  display_label: string;
   score: number;
   last_updated_at: string;
 }
@@ -280,6 +281,11 @@ export const api = {
     apiFetch<AffinityDto>("/profile/memory/affinity", {
       method: "POST",
       body: JSON.stringify({ entity_type, entity_value, delta }),
+    }),
+  deleteAffinity: (entity_type: string, entity_value: string) =>
+    apiFetch<{ ok: boolean }>("/profile/memory/affinity", {
+      method: "DELETE",
+      body: JSON.stringify({ entity_type, entity_value }),
     }),
 };
 
