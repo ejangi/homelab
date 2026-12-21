@@ -170,12 +170,123 @@ function collectImageCandidates(
   return ordered;
 }
 
-function stripDangerousHtml(html: string): string {
-  return html
+const JUNK_SELECTORS = [
+  "script",
+  "style",
+  "noscript",
+  "iframe",
+  "form",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "nav",
+  "footer",
+  "aside",
+  "[role='navigation']",
+  "[role='banner']",
+  "[role='complementary']",
+  "[role='contentinfo']",
+  "[aria-hidden='true']",
+  "#breaking-news",
+  ".breaking-news",
+  ".social",
+  ".social-share",
+  ".share-buttons",
+  ".share-bar",
+  "[class*='social-share' i]",
+  "[class*='share-button' i]",
+  "[class*='share-bar' i]",
+  "[class*='share-link' i]",
+  "[class*='newsletter' i]",
+  "[class*='subscribe' i]",
+  "[class*='related-articles' i]",
+  "[class*='related-posts' i]",
+  "[class*='recommended' i]",
+  "[class*='promo' i]",
+  "[class*='advert' i]",
+  "[class*='ad-slot' i]",
+  "[class*='ad-container' i]",
+  "[class*='outbrain' i]",
+  "[class*='taboola' i]",
+  "#comments",
+  ".comments",
+  ".comment-section",
+  ".breadcrumb",
+  ".breadcrumbs",
+  ".tags",
+  ".author-bio",
+].join(", ");
+
+function attachComputedStyleShim(doc: Document) {
+  const view = (doc as unknown as { defaultView?: Record<string, unknown> }).defaultView;
+  if (view && typeof view.getComputedStyle !== "function") {
+    view.getComputedStyle = () => ({
+      display: "block",
+      visibility: "visible",
+      opacity: "1",
+      getPropertyValue: () => "",
+    });
+  }
+}
+
+function sanitizeArticleHtml(html: string, baseUrl: string): string {
+  const preStripped = html
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, "")
     .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+
+  const { document } = parseHTML(`<div id="__bs_root">${preStripped}</div>`);
+  const root = document.getElementById("__bs_root");
+  if (!root) return preStripped;
+
+  // Remove junk chrome, social widgets, forms, buttons, inline SVGs
+  for (const el of Array.from(root.querySelectorAll(`${JUNK_SELECTORS}, header, svg`))) {
+    el.remove();
+  }
+
+  // Resolve relative links & images, strip noisy inline styles/classes/data-* attributes
+  for (const el of Array.from(root.querySelectorAll("*"))) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "a") {
+      const href = el.getAttribute("href");
+      const resolved = resolveUrl(href, baseUrl);
+      if (resolved) {
+        el.setAttribute("href", resolved);
+        el.setAttribute("target", "_blank");
+        el.setAttribute("rel", "noopener noreferrer");
+      }
+    } else if (tag === "img") {
+      const rawSrc =
+        pickBestFromSrcset(el.getAttribute("srcset"), baseUrl) ||
+        resolveUrl(el.getAttribute("data-src") || el.getAttribute("src"), baseUrl);
+      if (!rawSrc || /(1x1|pixel|spacer|gravatar|icon|badge|share)/i.test(rawSrc)) {
+        el.remove();
+        continue;
+      }
+      el.setAttribute("src", rawSrc);
+      el.removeAttribute("srcset");
+      el.removeAttribute("data-src");
+      el.setAttribute("loading", "lazy");
+    }
+
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (
+        name === "style" ||
+        name === "class" ||
+        name === "id" ||
+        name.startsWith("data-") ||
+        name.startsWith("on")
+      ) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  }
+
+  return root.innerHTML.trim();
 }
 
 function htmlToPlainText(html: string): string {
@@ -258,12 +369,37 @@ export function extractFromHtml(
       ?.trim() || jsonLd.publishedAt;
   let contentHtml = "";
 
-  // Primary extractor: Defuddle
+  // Primary extractor: Defuddle (with getComputedStyle shim for linkedom)
   try {
+    const { document: defDoc } = parseHTML(html);
+    attachComputedStyleShim(defDoc as unknown as Document);
     const DefuddleCtor = (
-      Defuddle as unknown as { default?: new (doc: Document, opts?: { url?: string }) => { parse: () => { content?: string; title?: string; author?: string; published?: string } } }
-    ).default ?? (Defuddle as unknown as new (doc: Document, opts?: { url?: string }) => { parse: () => { content?: string; title?: string; author?: string; published?: string } });
-    const defuddle = new DefuddleCtor(document as unknown as Document, { url });
+      Defuddle as unknown as {
+        default?: new (
+          doc: Document,
+          opts?: { url?: string }
+        ) => {
+          parse: () => {
+            content?: string;
+            title?: string;
+            author?: string;
+            published?: string;
+          };
+        };
+      }
+    ).default ??
+      (Defuddle as unknown as new (
+        doc: Document,
+        opts?: { url?: string }
+      ) => {
+        parse: () => {
+          content?: string;
+          title?: string;
+          author?: string;
+          published?: string;
+        };
+      });
+    const defuddle = new DefuddleCtor(defDoc as unknown as Document, { url });
     const parsed = defuddle.parse();
     if (parsed?.content && parsed.content.trim().length > 0) {
       contentHtml = parsed.content;
@@ -279,6 +415,9 @@ export function extractFromHtml(
   if (!contentHtml || htmlToPlainText(contentHtml).split(/\s+/).filter(Boolean).length < 40) {
     try {
       const { document: cloned } = parseHTML(html);
+      for (const el of Array.from(cloned.querySelectorAll(JUNK_SELECTORS))) {
+        el.remove();
+      }
       const reader = new Readability(cloned as unknown as Document);
       const article = reader.parse();
       if (article?.content) {
@@ -295,19 +434,36 @@ export function extractFromHtml(
         }
       }
     } catch {
-      // fall through to basic article/main fallback
+      // fall through to semantic article-body fallback
     }
   }
 
-  if (!contentHtml) {
-    const fallbackEl =
-      document.querySelector("article") ||
-      document.querySelector("main") ||
-      document.body;
-    contentHtml = fallbackEl?.innerHTML || "";
+  // Semantic prose-only fallback (NEVER dump raw document.body with headers/nav/social chrome)
+  if (!contentHtml || htmlToPlainText(contentHtml).split(/\s+/).filter(Boolean).length < 30) {
+    const { document: cleanDoc } = parseHTML(html);
+    for (const el of Array.from(cleanDoc.querySelectorAll(`${JUNK_SELECTORS}, header`))) {
+      el.remove();
+    }
+    const container =
+      cleanDoc.querySelector(
+        '[itemprop="articleBody"], .article-body, .article-content, .story-body, .entry-content, .post-content, article, main'
+      ) || cleanDoc.body;
+    if (container) {
+      const blocks = Array.from(
+        container.querySelectorAll("p, h2, h3, h4, blockquote, ul, ol, figure")
+      )
+        .filter((el) => {
+          const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+          return txt.length >= 25 || el.tagName.toLowerCase() === "figure";
+        })
+        .map((el) => el.outerHTML);
+      if (blocks.length > 0) {
+        contentHtml = blocks.join("\n");
+      }
+    }
   }
 
-  contentHtml = stripDangerousHtml(contentHtml);
+  contentHtml = sanitizeArticleHtml(contentHtml, url);
   const contentText = htmlToPlainText(contentHtml);
   const wordCount = contentText.split(/\s+/).filter(Boolean).length;
 

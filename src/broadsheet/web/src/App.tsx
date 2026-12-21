@@ -40,6 +40,7 @@ function parseLocation(): {
   channelId: string | null;
   topic: string | null;
   searchQuery: string;
+  articleId: string | null;
 } {
   const rawPath = window.location.pathname;
   const rel = rawPath.startsWith(BASE_PATH)
@@ -47,6 +48,7 @@ function parseLocation(): {
     : rawPath;
   const segments = rel.split("/").filter(Boolean);
   const params = new URLSearchParams(window.location.search);
+  const articleId = params.get("article");
 
   if (segments[0] === "topics") {
     return {
@@ -54,6 +56,7 @@ function parseLocation(): {
       channelId: null,
       topic: segments[1] ? decodeURIComponent(segments[1]) : null,
       searchQuery: "",
+      articleId,
     };
   }
   if (segments[0] === "channels") {
@@ -62,13 +65,14 @@ function parseLocation(): {
       channelId: segments[1] ? decodeURIComponent(segments[1]) : null,
       topic: null,
       searchQuery: "",
+      articleId,
     };
   }
   if (segments[0] === "chronological") {
-    return { tab: "chronological", channelId: null, topic: null, searchQuery: "" };
+    return { tab: "chronological", channelId: null, topic: null, searchQuery: "", articleId };
   }
   if (segments[0] === "profile") {
-    return { tab: "profile", channelId: null, topic: null, searchQuery: "" };
+    return { tab: "profile", channelId: null, topic: null, searchQuery: "", articleId };
   }
   if (segments[0] === "search") {
     return {
@@ -76,9 +80,10 @@ function parseLocation(): {
       channelId: null,
       topic: null,
       searchQuery: params.get("q") || "",
+      articleId,
     };
   }
-  return { tab: "today", channelId: null, topic: null, searchQuery: "" };
+  return { tab: "today", channelId: null, topic: null, searchQuery: "", articleId };
 }
 
 function buildRoutePath(
@@ -132,9 +137,23 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState(initialRoute.searchQuery);
   const [searchResults, setSearchResults] = useState<ArticleSummaryDto[]>([]);
 
-  const [openArticleId, setOpenArticleId] = useState<string | null>(null);
+  const [openArticleId, setOpenArticleId] = useState<string | null>(initialRoute.articleId);
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [viewLoading, setViewLoading] = useState(true);
+
+  const openModalArticle = useCallback((id: string | null) => {
+    setOpenArticleId(id);
+    const url = new URL(window.location.href);
+    if (id) {
+      url.searchParams.set("article", id);
+    } else {
+      url.searchParams.delete("article");
+    }
+    const next = `${url.pathname}${url.search}`;
+    if (window.location.pathname + window.location.search !== next) {
+      window.history.pushState({}, "", next);
+    }
+  }, []);
 
   const navigate = useCallback(
     (
@@ -172,6 +191,7 @@ export const App: React.FC = () => {
       if (!route.channelId) setSelectedChannel(null);
       setSelectedTopic(route.topic);
       setSearchQuery(route.searchQuery);
+      setOpenArticleId(route.articleId);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -253,7 +273,7 @@ export const App: React.FC = () => {
         .catch(() => {});
       return;
     }
-    setOpenArticleId(a.id);
+    openModalArticle(a.id);
   };
 
   const patchArticleInLists = useCallback(
@@ -441,7 +461,7 @@ export const App: React.FC = () => {
                     key={`${block.block_type}-${idx}`}
                     block={block}
                     onOpen={handleOpenArticle}
-                    onOpenId={(id) => setOpenArticleId(id)}
+                    onOpenId={(id) => openModalArticle(id)}
                     onFeedback={handleFeedback}
                     onBookmark={handleBookmark}
                   />
@@ -806,8 +826,8 @@ export const App: React.FC = () => {
       {openArticleId && (
         <ReaderModal
           articleId={openArticleId}
-          onClose={() => setOpenArticleId(null)}
-          onOpenArticle={(id) => setOpenArticleId(id)}
+          onClose={() => openModalArticle(null)}
+          onOpenArticle={(id) => openModalArticle(id)}
           onStateChanged={() => loadCurrentView().catch(() => {})}
         />
       )}
