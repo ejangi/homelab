@@ -353,7 +353,7 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
                local_image_path, hero_image_eligible, ai_attempts, cluster_id
         FROM broadsheet_articles
         WHERE ai_status = 'embedded' AND ai_next_retry_at <= now()
-        ORDER BY ai_next_retry_at ASC, fetched_at ASC
+        ORDER BY published_at DESC, ai_next_retry_at ASC
         LIMIT 5
         "#,
     )
