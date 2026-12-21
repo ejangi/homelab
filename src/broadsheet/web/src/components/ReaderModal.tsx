@@ -29,41 +29,73 @@ interface Props {
   onStateChanged: () => void;
 }
 
+const FOLLOW_HREF_RE =
+  /news\.google\.com\/publications|apple\.news\/|flipboard\.com\/@|twitter\.com\/intent|x\.com\/intent|facebook\.com\/sharer|linkedin\.com\/share|reddit\.com\/submit/i;
+const BADGE_IMG_RE =
+  /(follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button)/i;
+
 /**
- * Removes a duplicate leading hero image (or <figure>) at the very top of `content_html`
- * when the Reader already displays `article.image_url` above the body.
+ * Cleans article body HTML for the reader:
+ * - Strips publisher follow/share widgets (e.g. Google News follow badges) & dangling "By" stubs
+ * - Sets referrerpolicy="no-referrer" on inline images to avoid hotlink blocks
+ * - Removes a duplicate leading hero image when `article.image_url` is already shown above
  */
-function stripLeadingHeroImage(html: string, hasHeroHeader: boolean): string {
-  if (!hasHeroHeader || !html) return html;
+function prepareReaderHtml(html: string, hasHeroHeader: boolean): string {
+  if (!html) return html;
   try {
     const doc = new DOMParser().parseFromString(html, "text/html");
-    const firstImg = doc.body.querySelector("img");
-    if (!firstImg) return html;
 
-    // Measure how much text precedes the first image in document order
-    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-    let precedingChars = 0;
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (
-        firstImg.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING ||
-        firstImg.contains(node)
-      ) {
-        break;
+    // 1. Strip follow/share widgets & badges
+    for (const a of Array.from(doc.body.querySelectorAll("a[href]"))) {
+      const href = a.getAttribute("href") || "";
+      const title = a.getAttribute("title") || "";
+      if (FOLLOW_HREF_RE.test(href) || /^follow\s+(us|on|google|apple)/i.test(title.trim())) {
+        a.remove();
       }
-      precedingChars += (node.textContent || "").trim().length;
     }
-
-    // If the first image sits right at the start of the article body (< 80 chars of intro text),
-    // it's the publisher's repeated hero/featured image — remove it (or its <figure> wrapper).
-    if (precedingChars < 80) {
-      const fig = firstImg.closest("figure");
-      if (fig && (fig.textContent || "").trim().length < 220) {
-        fig.remove();
+    for (const img of Array.from(doc.body.querySelectorAll("img"))) {
+      const src = img.getAttribute("src") || "";
+      const alt = img.getAttribute("alt") || "";
+      if (BADGE_IMG_RE.test(src) || BADGE_IMG_RE.test(alt)) {
+        img.remove();
       } else {
-        firstImg.remove();
+        img.setAttribute("referrerpolicy", "no-referrer");
       }
     }
+    for (const div of Array.from(doc.body.querySelectorAll("div, p"))) {
+      const txt = (div.textContent || "").replace(/\s+/g, " ").trim();
+      if (!div.querySelector("img") && (txt === "" || /^by\s*$/i.test(txt))) {
+        div.remove();
+      }
+    }
+
+    // 2. Remove duplicate leading hero image if reader already renders hero header
+    if (hasHeroHeader) {
+      const firstImg = doc.body.querySelector("img");
+      if (firstImg) {
+        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+        let precedingChars = 0;
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          if (
+            firstImg.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING ||
+            firstImg.contains(node)
+          ) {
+            break;
+          }
+          precedingChars += (node.textContent || "").trim().length;
+        }
+        if (precedingChars < 80) {
+          const fig = firstImg.closest("figure");
+          if (fig && (fig.textContent || "").trim().length < 220) {
+            fig.remove();
+          } else {
+            firstImg.remove();
+          }
+        }
+      }
+    }
+
     return doc.body.innerHTML;
   } catch {
     return html;
@@ -83,6 +115,7 @@ export const ReaderModal: React.FC<Props> = ({
   const { theme, fontSize } = readerPrefs;
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const proseRef = useRef<HTMLDivElement>(null);
   const maxScrollRef = useRef(0);
   const activeSecondsRef = useRef(0);
   const flushedRef = useRef(false);
@@ -129,6 +162,35 @@ export const ReaderModal: React.FC<Props> = ({
       }
     };
   }, [articleId]);
+
+  // Hide any broken inline images cleanly so readers never see broken-image icons
+  useEffect(() => {
+    const container = proseRef.current;
+    if (!container) return;
+    const imgs = Array.from(container.querySelectorAll("img"));
+    const handlers: Array<[HTMLImageElement, () => void]> = [];
+    for (const img of imgs) {
+      const hide = () => {
+        const fig = img.closest("figure");
+        if (fig && fig.querySelectorAll("img").length <= 1) {
+          (fig as HTMLElement).style.display = "none";
+        } else {
+          img.style.display = "none";
+        }
+      };
+      if (img.complete && img.naturalWidth === 0) {
+        hide();
+      } else {
+        img.addEventListener("error", hide);
+        handlers.push([img, hide]);
+      }
+    }
+    return () => {
+      for (const [img, hide] of handlers) {
+        img.removeEventListener("error", hide);
+      }
+    };
+  }, [article?.id, article?.content_html]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -323,10 +385,11 @@ export const ReaderModal: React.FC<Props> = ({
                 </div>
               ) : (
                 <div
+                  ref={proseRef}
                   className="reader-prose"
                   style={{ fontSize: `${fontSize}px` }}
                   dangerouslySetInnerHTML={{
-                    __html: stripLeadingHeroImage(
+                    __html: prepareReaderHtml(
                       article.content_html,
                       Boolean(article.image_url)
                     ),

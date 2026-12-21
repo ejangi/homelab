@@ -256,6 +256,20 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
     el.remove();
   }
 
+  // Remove follow/syndication/share links (Google News, Apple News, social share intents)
+  const FOLLOW_HREF_RE =
+    /news\.google\.com\/publications|apple\.news\/|flipboard\.com\/@|twitter\.com\/intent|x\.com\/intent|facebook\.com\/sharer|linkedin\.com\/share|reddit\.com\/submit/i;
+  const BADGE_IMG_RE =
+    /(1x1|pixel|spacer|gravatar|icon|badge|share|follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button)/i;
+
+  for (const a of Array.from(root.querySelectorAll("a[href]"))) {
+    const href = a.getAttribute("href") || "";
+    const title = a.getAttribute("title") || "";
+    if (FOLLOW_HREF_RE.test(href) || /^follow\s+(us|on|google|apple)/i.test(title.trim())) {
+      a.remove();
+    }
+  }
+
   // Resolve relative links & images, strip noisy inline styles/classes/data-* attributes
   for (const el of Array.from(root.querySelectorAll("*"))) {
     const tag = el.tagName.toLowerCase();
@@ -271,11 +285,13 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
       const rawSrc =
         pickBestFromSrcset(el.getAttribute("srcset"), baseUrl) ||
         resolveUrl(el.getAttribute("data-src") || el.getAttribute("src"), baseUrl);
-      if (!rawSrc || /(1x1|pixel|spacer|gravatar|icon|badge|share)/i.test(rawSrc)) {
+      const alt = el.getAttribute("alt") || "";
+      if (!rawSrc || BADGE_IMG_RE.test(rawSrc) || BADGE_IMG_RE.test(alt)) {
         el.remove();
         continue;
       }
       el.setAttribute("src", rawSrc);
+      el.setAttribute("referrerpolicy", "no-referrer");
       el.removeAttribute("srcset");
       el.removeAttribute("data-src");
       el.setAttribute("loading", "lazy");
@@ -292,6 +308,14 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
       ) {
         el.removeAttribute(attr.name);
       }
+    }
+  }
+
+  // Strip dangling empty "By" byline divs or empty wrapper divs
+  for (const div of Array.from(root.querySelectorAll("div, p"))) {
+    const txt = (div.textContent || "").replace(/\s+/g, " ").trim();
+    if (!div.querySelector("img") && (txt === "" || /^by\s*$/i.test(txt))) {
+      div.remove();
     }
   }
 
