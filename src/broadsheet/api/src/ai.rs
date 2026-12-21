@@ -42,6 +42,8 @@ pub struct ArticleClassification {
     pub clickbait_penalty: bool,
     /// Neutral, informative 18-to-25-word editorial summary for magazine cards
     pub editorial_blurb: String,
+    /// 1 to 6 concise, concrete key takeaway bullets ("Brass Tacks") capturing the most important facts, numbers, decisions, or outcomes for a busy human reader. Never use meta-phrasing like "This article discusses..." or repeat the headline.
+    pub brass_tacks: Vec<String>,
     /// Only evaluated when an image is attached: true if the image is a clean editorial photo/illustration without baked-in headline text, watermarks, or generic social-card banners
     pub hero_visual_approved: bool,
 }
@@ -381,10 +383,10 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
         let cluster_id: Option<Uuid> = r.get("cluster_id");
 
         let prompt_text = format!(
-            "Classify the following news article for an editorial magazine reader.\n\nTitle: {}\nAuthor: {}\nContent:\n{}",
+            "Classify the following news article and extract its Brass Tacks key takeaways.\n\nTitle: {}\nAuthor: {}\nContent:\n{}",
             title,
             author.as_deref().unwrap_or("Unknown"),
-            first_n_words(&body, 500)
+            first_n_words(&body, 750)
         );
 
         let mut user_content = vec![serde_json::json!({
@@ -427,7 +429,11 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are an editorial news curator. Output strict JSON matching the schema. Keep editorial_blurb neutral and 18-25 words. Rate importance_score from 1 (trivial) to 10 (major breaking/landmark); typical solid news is 5-7. For topics, pick 1-2 broad canonical topics from: Artificial Intelligence, Cybersecurity, Software & Cloud, Consumer Tech, Science & Space, Energy & Climate, Motoring & EVs, Music & Audio, Gaming, Film, TV & Culture, Business & Economy, Australia & Local, World News, Motorsport, Football & Soccer, Basketball, Cycling & Outdoors, Health & Wellness."
+                    "content": "You are a sharp, no-nonsense editorial news curator. Output strict JSON matching the schema.\n\
+- editorial_blurb: Neutral, informative 18-25 word summary for magazine cards.\n\
+- importance_score: Integer 1 (trivial) to 10 (major breaking/landmark); typical solid news is 5-7.\n\
+- topics: Pick 1-2 broad canonical topics from: Artificial Intelligence, Cybersecurity, Software & Cloud, Consumer Tech, Science & Space, Energy & Climate, Motoring & EVs, Music & Audio, Gaming, Film, TV & Culture, Business & Economy, Australia & Local, World News, Motorsport, Football & Soccer, Basketball, Cycling & Outdoors, Health & Wellness.\n\
+- brass_tacks: 1 to 6 crisp, self-contained bullet points capturing what actually matters to a busy human reader (use 1-2 for short briefs, 3-4 for standard articles, up to 6 only for long deep dives — never pad with filler). Focus on concrete facts: what happened, key numbers/prices/specs/dates, who is affected, and real-world impact or takeaways. STRICT RULES: Write direct factual statements; NEVER start with 'This article...', 'The author...', 'The report...', or 'In summary...'; NEVER repeat the headline verbatim; NEVER include teasing cliffhangers or markdown bullets."
                 },
                 {
                     "role": "user",
@@ -484,9 +490,22 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
                 .filter(|t| !t.is_empty())
                 .take(3)
                 .collect();
+            let brass_tacks: Vec<String> = cls
+                .brass_tacks
+                .iter()
+                .map(|b| {
+                    b.trim()
+                        .trim_start_matches(['-', '•', '*', ' '])
+                        .trim()
+                        .to_string()
+                })
+                .filter(|b| b.len() >= 12)
+                .take(6)
+                .collect();
             let meta = serde_json::json!({
                 "clickbait_penalty": cls.clickbait_penalty,
                 "model": state.config.lm_studio_model,
+                "brass_tacks": brass_tacks,
             });
 
             sqlx::query(

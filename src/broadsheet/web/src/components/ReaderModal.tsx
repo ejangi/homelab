@@ -1,6 +1,7 @@
 import {
   Bookmark,
   ExternalLink,
+  ListChecks,
   Lock,
   Share2,
   ThumbsDown,
@@ -359,6 +360,27 @@ export const ReaderModal: React.FC<Props> = ({
                   style={{ width: "100%", borderRadius: 12, marginBottom: 22 }}
                 />
               )}
+
+              {(() => {
+                const raw = article.ai_metadata?.brass_tacks;
+                const bullets = Array.isArray(raw)
+                  ? raw.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+                  : [];
+                if (bullets.length === 0) return null;
+                return (
+                  <aside className="brass-tacks-box" aria-label="Brass Tacks key points">
+                    <div className="brass-tacks-header">
+                      <ListChecks size={15} />
+                      <span>Brass Tacks</span>
+                    </div>
+                    <ul className="brass-tacks-list">
+                      {bullets.map((point, idx) => (
+                        <li key={idx}>{point}</li>
+                      ))}
+                    </ul>
+                  </aside>
+                );
+              })()}
 
               {article.is_paywalled || !article.content_html ? (
                 <div

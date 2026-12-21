@@ -711,6 +711,64 @@ button {
   margin: 0 0 1.1em;
 }
 
+.brass-tacks-box {
+  margin: 0 0 26px;
+  padding: 18px 22px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  background: var(--surface-subtle);
+}
+
+.theme-sepia .brass-tacks-box {
+  background: rgba(154, 52, 18, 0.08);
+  border-color: rgba(154, 52, 18, 0.2);
+  border-left-color: #9a3412;
+}
+
+.theme-dark .brass-tacks-box {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: #2b2d33;
+  border-left-color: #f87171;
+}
+
+.brass-tacks-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+
+.theme-dark .brass-tacks-header {
+  color: #f87171;
+}
+
+.theme-sepia .brass-tacks-header {
+  color: #9a3412;
+}
+
+.brass-tacks-list {
+  margin: 0;
+  padding-left: 1.25em;
+  font-family: var(--sans);
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+
+.brass-tacks-list li {
+  margin-bottom: 6px;
+}
+
+.brass-tacks-list li:last-child {
+  margin-bottom: 0;
+}
+
 .input {
   width: 100%;
   padding: 10px 12px;
