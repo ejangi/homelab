@@ -32,7 +32,7 @@ pub fn parse_pgvector(s: &str) -> Vec<f32> {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ArticleClassification {
-    /// 1 to 3 normalized topic tags (e.g., "Cybersecurity", "Artificial Intelligence", "World Politics", "Science", "Software Engineering")
+    /// 1 to 2 normalized editorial topic tags. Strongly prefer canonical topics: "Artificial Intelligence", "Cybersecurity", "Software & Cloud", "Consumer Tech", "Science & Space", "Energy & Climate", "Motoring & EVs", "Music & Audio", "Gaming", "Film, TV & Culture", "Business & Economy", "Australia & Local", "World News", "Motorsport", "Football & Soccer", "Basketball", "Cycling & Outdoors", "Health & Wellness".
     pub topics: Vec<String>,
     /// Editorial significance from 1 (trivial/clickbait) to 10 (major breaking event or landmark deep dive)
     pub importance_score: u8,
@@ -96,23 +96,24 @@ fn first_n_words(text: &str, n: usize) -> String {
 }
 
 const TOPIC_PROTOTYPES: &[(&str, &str)] = &[
-    ("Artificial Intelligence", "search_query: artificial intelligence machine learning large language models neural networks AI research"),
-    ("Cybersecurity", "search_query: cybersecurity hacking ransomware vulnerability data breach infosec encryption"),
-    ("Software & Cloud", "search_query: software engineering linux ubuntu docker github cloud computing AWS Azure Google Cloud"),
-    ("Consumer Tech", "search_query: smartphones laptops hardware gadgets chips AMD processors consumer electronics reviews"),
-    ("Science & Space", "search_query: space exploration NASA SpaceX rockets astronomy physics biology CRISPR climate science"),
-    ("Energy & Climate", "search_query: renewable energy solar wind batteries sustainability climate change power grid"),
-    ("Motoring & EVs", "search_query: cars electric vehicles Tesla automotive reviews SUVs driving motoring"),
-    ("Music & Audio", "search_query: guitar audio production Logic Pro synthesizers studio recording music gear amplifiers"),
-    ("Gaming", "search_query: video games gaming consoles PC games Star Citizen esports game reviews"),
-    ("Business & Economy", "search_query: business management leadership markets finance economy startups investing strategy"),
-    ("Australia & Local", "search_query: Australia Brisbane Queensland Australian politics NBN infrastructure Sydney Melbourne"),
-    ("World News", "search_query: international geopolitics world news government policy diplomacy elections"),
-    ("Motorsport", "search_query: Formula 1 Formula E McLaren Supercars grand prix motorsport racing drivers"),
+    ("Artificial Intelligence", "search_query: artificial intelligence machine learning large language models neural networks OpenAI Claude Gemini"),
+    ("Cybersecurity", "search_query: cybersecurity hacking ransomware vulnerability data breach malware encryption privacy surveillance"),
+    ("Software & Cloud", "search_query: software engineering programming Linux Ubuntu Docker GitHub AWS Azure Google Cloud databases"),
+    ("Consumer Tech", "search_query: smartphones laptops hardware gadgets chips AMD Apple Android electronics product review"),
+    ("Science & Space", "search_query: space exploration NASA SpaceX rockets astronomy physics biology CRISPR scientific discovery"),
+    ("Energy & Climate", "search_query: renewable energy solar wind batteries sustainability climate change power grid emissions"),
+    ("Motoring & EVs", "search_query: new car review electric vehicle SUV sedan hatchback dealership automotive test drive"),
+    ("Music & Audio", "search_query: guitar pedalboard audio production Logic Pro synthesizers studio recording music gear amplifiers"),
+    ("Gaming", "search_query: video games gaming consoles PlayStation Xbox Nintendo PC games Star Citizen esports"),
+    ("Film, TV & Culture", "search_query: movies film review cinema television series streaming Netflix Marvel Avengers actors pop culture"),
+    ("Business & Economy", "search_query: business management leadership stock markets finance economy startups investing corporate strategy"),
+    ("Australia & Local", "search_query: Australia Brisbane Queensland Sydney Melbourne Australian government NBN infrastructure"),
+    ("World News", "search_query: international geopolitics foreign policy diplomacy elections war government parliament"),
+    ("Motorsport", "search_query: Formula 1 Formula E McLaren Supercars grand prix motorsport racing championship"),
     ("Football & Soccer", "search_query: football soccer Premier League Arsenal PSG FIFA World Cup Socceroos A-League"),
-    ("Basketball", "search_query: basketball NBA Golden State Warriors NBL Brisbane Bullets"),
-    ("Cycling & Outdoors", "search_query: mountain biking cycling trails bikes outdoor gear adventure"),
-    ("Health & Wellness", "search_query: health medicine cancer research medical breakthroughs fitness nutrition wellness"),
+    ("Basketball", "search_query: basketball NBA Golden State Warriors NBL Brisbane Bullets playoffs"),
+    ("Cycling & Outdoors", "search_query: mountain biking cycling trails bicycles outdoor gear hiking adventure"),
+    ("Health & Wellness", "search_query: health medicine cancer research medical breakthroughs clinical trials fitness nutrition"),
 ];
 
 async fn get_topic_prototype_vectors(state: &AppState) -> anyhow::Result<Vec<(&'static str, Vec<f32>)>> {
@@ -129,6 +130,9 @@ async fn get_topic_prototype_vectors(state: &AppState) -> anyhow::Result<Vec<(&'
 }
 
 fn classify_topics_by_embedding(emb: &[f32], prototypes: &[(&'static str, Vec<f32>)]) -> Vec<String> {
+    if prototypes.is_empty() {
+        return Vec::new();
+    }
     let mut scored: Vec<(&str, f32)> = prototypes
         .iter()
         .map(|(name, pv)| {
@@ -136,19 +140,17 @@ fn classify_topics_by_embedding(emb: &[f32], prototypes: &[(&'static str, Vec<f3
             (*name, dot)
         })
         .collect();
+    let mean = scored.iter().map(|(_, s)| *s).sum::<f32>() / (scored.len() as f32);
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    let mut picked: Vec<String> = scored
+
+    // Require BOTH an absolute cosine floor (0.58) AND a clear peak above the per-article mean (+0.06)
+    // so off-topic articles don't get forced into an unrelated gravity-well category.
+    scored
         .iter()
         .take(2)
-        .filter(|(_, score)| *score >= 0.50)
+        .filter(|(_, score)| *score >= 0.58 && *score >= mean + 0.06)
         .map(|(name, _)| (*name).to_string())
-        .collect();
-    if picked.is_empty() {
-        if let Some((top, _)) = scored.first() {
-            picked.push((*top).to_string());
-        }
-    }
-    picked
+        .collect()
 }
 
 /// One-time fast CPU backfill for already-embedded articles that have empty `topics`.
@@ -425,7 +427,7 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are an editorial news curator. Output strict JSON matching the schema. Keep editorial_blurb neutral and 18-25 words. Rate importance_score from 1 (trivial) to 10 (major breaking/landmark); typical solid news is 5-7."
+                    "content": "You are an editorial news curator. Output strict JSON matching the schema. Keep editorial_blurb neutral and 18-25 words. Rate importance_score from 1 (trivial) to 10 (major breaking/landmark); typical solid news is 5-7. For topics, pick 1-2 broad canonical topics from: Artificial Intelligence, Cybersecurity, Software & Cloud, Consumer Tech, Science & Space, Energy & Climate, Motoring & EVs, Music & Audio, Gaming, Film, TV & Culture, Business & Economy, Australia & Local, World News, Motorsport, Football & Soccer, Basketball, Cycling & Outdoors, Health & Wellness."
                 },
                 {
                     "role": "user",
