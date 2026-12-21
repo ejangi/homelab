@@ -128,8 +128,44 @@ function discoverAlternateFeedUrl(html: string, baseUrl: string): string | null 
       }
     }
   }
+
+  // Fallback: check <a> links pointing directly to an RSS/Atom feed
+  for (const anchor of Array.from(document.querySelectorAll("a[href]"))) {
+    const href = (anchor.getAttribute("href") || "").trim();
+    if (!href) continue;
+    if (/(\/rss(\.xml|\.ashx)?|\/atom\.xml|\/feed(\.xml|\/all|\/)?|\.rss)$/i.test(href)) {
+      try {
+        const u = new URL(href, baseUrl);
+        if (u.protocol === "http:" || u.protocol === "https:") {
+          return u.toString();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
   return null;
 }
+
+const KNOWN_SITE_FEEDS: Record<string, string[]> = {
+  "www.abc.net.au": [
+    "https://www.abc.net.au/news/feed/51120/rss.xml",
+    "https://www.abc.net.au/news/feed/45910/rss.xml",
+  ],
+  "abc.net.au": [
+    "https://www.abc.net.au/news/feed/51120/rss.xml",
+    "https://www.abc.net.au/news/feed/45910/rss.xml",
+  ],
+  "www.itnews.com.au": ["https://www.itnews.com.au/RSS/rss.ashx"],
+  "www.guitarworld.com": ["https://www.guitarworld.com/feeds/all", "https://www.guitarworld.com/rss.xml"],
+  "bigthink.com": ["https://bigthink.com/feed/all", "https://bigthink.com/feed/"],
+  "www.carexpert.com.au": ["https://www.carexpert.com.au/feed"],
+  "www.mbr.co.uk": ["https://www.mbr.co.uk/feed"],
+  "au.pcmag.com": ["https://au.pcmag.com/feed.xml"],
+  "www.bloomberg.com": ["https://feeds.bloomberg.com/markets/news.rss"],
+  "hbr.org": ["https://feeds.hbr.org/harvardbusiness"],
+  "www.soundonsound.com": ["https://www.soundonsound.com/news/sosrssfeed.php"],
+};
 
 export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
   const normalizedUrl = /^https?:\/\//i.test(inputUrl)
@@ -212,13 +248,22 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
       }
     }
 
-    // Fallback: probe common feed paths if no <link rel="alternate"> was found
+    // Fallback: probe known site feeds & common feed paths if no <link rel="alternate"> was found
     if (!feedUrl) {
-      const origin = new URL(initial.finalUrl).origin;
-      const commonPaths = ["/feed", "/rss.xml", "/feed.xml", "/atom.xml", "/rss"];
-      for (const path of commonPaths) {
+      const parsedFinal = new URL(initial.finalUrl);
+      const origin = parsedFinal.origin;
+      const host = parsedFinal.hostname.toLowerCase();
+      const candidates: string[] = [
+        ...(KNOWN_SITE_FEEDS[host] || []),
+        `${origin}/feed`,
+        `${origin}/rss.xml`,
+        `${origin}/feed.xml`,
+        `${origin}/atom.xml`,
+        `${origin}/rss`,
+        `${origin}/feeds/all`,
+      ];
+      for (const candidateUrl of candidates) {
         try {
-          const candidateUrl = `${origin}${path}`;
           const feedRes = await fetchHtmlHttp(candidateUrl);
           if (feedRes.status < 400 && looksLikeFeed(feedRes.contentType, feedRes.html)) {
             feedBody = feedRes.html;
@@ -226,7 +271,7 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
             break;
           }
         } catch {
-          // continue trying common paths
+          // continue trying candidates
         }
       }
     }

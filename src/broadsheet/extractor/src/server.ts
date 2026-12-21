@@ -57,7 +57,20 @@ app.post<{ Body: { url?: string } }>("/probe", async (req, reply) => {
   if (!url) {
     return reply.code(400).send({ error: "Missing required field: url" });
   }
-  return probeUrl(url);
+  const result = await probeUrl(url);
+  req.log.info(
+    {
+      probe_url: url,
+      status: result.status,
+      site_url: result.site_url,
+      feed_url: result.feed_url,
+      suggested_shim_id: result.suggested_shim_id,
+      logo_kind: result.logo_candidate?.kind ?? null,
+      diagnostics: result.diagnostics,
+    },
+    "probe_result"
+  );
+  return result;
 });
 
 app.post<{ Body: { site_url?: string } }>("/extract-logo", async (req, reply) => {
