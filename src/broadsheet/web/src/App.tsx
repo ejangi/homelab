@@ -31,26 +31,146 @@ import { ReaderModal } from "./components/ReaderModal";
 
 type Tab = "today" | "topics" | "channels" | "chronological" | "profile" | "search";
 
+const BASE_PATH = "/news";
+
+function parseLocation(): {
+  tab: Tab;
+  channelId: string | null;
+  topic: string | null;
+  searchQuery: string;
+} {
+  const rawPath = window.location.pathname;
+  const rel = rawPath.startsWith(BASE_PATH)
+    ? rawPath.slice(BASE_PATH.length)
+    : rawPath;
+  const segments = rel.split("/").filter(Boolean);
+  const params = new URLSearchParams(window.location.search);
+
+  if (segments[0] === "topics") {
+    return {
+      tab: "topics",
+      channelId: null,
+      topic: segments[1] ? decodeURIComponent(segments[1]) : null,
+      searchQuery: "",
+    };
+  }
+  if (segments[0] === "channels") {
+    return {
+      tab: "channels",
+      channelId: segments[1] ? decodeURIComponent(segments[1]) : null,
+      topic: null,
+      searchQuery: "",
+    };
+  }
+  if (segments[0] === "chronological") {
+    return { tab: "chronological", channelId: null, topic: null, searchQuery: "" };
+  }
+  if (segments[0] === "profile") {
+    return { tab: "profile", channelId: null, topic: null, searchQuery: "" };
+  }
+  if (segments[0] === "search") {
+    return {
+      tab: "search",
+      channelId: null,
+      topic: null,
+      searchQuery: params.get("q") || "",
+    };
+  }
+  return { tab: "today", channelId: null, topic: null, searchQuery: "" };
+}
+
+function buildRoutePath(
+  tab: Tab,
+  opts?: { channelId?: string | null; topic?: string | null; q?: string }
+): string {
+  switch (tab) {
+    case "today":
+      return `${BASE_PATH}/`;
+    case "topics":
+      return opts?.topic
+        ? `${BASE_PATH}/topics/${encodeURIComponent(opts.topic)}`
+        : `${BASE_PATH}/topics`;
+    case "channels":
+      return opts?.channelId
+        ? `${BASE_PATH}/channels/${encodeURIComponent(opts.channelId)}`
+        : `${BASE_PATH}/channels`;
+    case "chronological":
+      return `${BASE_PATH}/chronological`;
+    case "profile":
+      return `${BASE_PATH}/profile`;
+    case "search":
+      return opts?.q
+        ? `${BASE_PATH}/search?q=${encodeURIComponent(opts.q)}`
+        : `${BASE_PATH}/search`;
+  }
+}
+
 export const App: React.FC = () => {
+  const initialRoute = parseLocation();
   const [user, setUser] = useState<UserInfo | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [tab, setTab] = useState<Tab>("today");
+  const [tab, setTab] = useState<Tab>(initialRoute.tab);
 
   const [todayBlocks, setTodayBlocks] = useState<MagazineBlockDto[]>([]);
   const [rerankedByLlm, setRerankedByLlm] = useState(false);
   const [chronoArticles, setChronoArticles] = useState<ArticleSummaryDto[]>([]);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [feeds, setFeeds] = useState<FeedSubscriptionDto[]>([]);
+  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(
+    initialRoute.channelId
+  );
   const [selectedChannel, setSelectedChannel] = useState<FeedSubscriptionDto | null>(null);
   const [channelArticles, setChannelArticles] = useState<ArticleSummaryDto[]>([]);
   const [topics, setTopics] = useState<TopicSummaryDto[]>([]);
-  const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
+  const [selectedTopic, setSelectedTopic] = useState<string | null>(initialRoute.topic);
   const [topicArticles, setTopicArticles] = useState<ArticleSummaryDto[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialRoute.searchQuery);
   const [searchResults, setSearchResults] = useState<ArticleSummaryDto[]>([]);
 
   const [openArticleId, setOpenArticleId] = useState<string | null>(null);
   const [showAddFeed, setShowAddFeed] = useState(false);
+  const [viewLoading, setViewLoading] = useState(true);
+
+  const navigate = useCallback(
+    (
+      nextTab: Tab,
+      opts?: { channelId?: string | null; topic?: string | null; q?: string }
+    ) => {
+      const nextUrl = buildRoutePath(nextTab, opts);
+      if (window.location.pathname + window.location.search !== nextUrl) {
+        window.history.pushState({}, "", nextUrl);
+      }
+      setTab(nextTab);
+      if (nextTab === "channels") {
+        const cid = opts?.channelId ?? null;
+        setSelectedChannelId(cid);
+        if (!cid) setSelectedChannel(null);
+      } else {
+        setSelectedChannelId(null);
+        setSelectedChannel(null);
+      }
+      if (nextTab === "topics" && opts?.topic !== undefined) {
+        setSelectedTopic(opts.topic);
+      }
+      if (nextTab === "search" && opts?.q !== undefined) {
+        setSearchQuery(opts.q);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onPopState = () => {
+      const route = parseLocation();
+      setTab(route.tab);
+      setSelectedChannelId(route.channelId);
+      if (!route.channelId) setSelectedChannel(null);
+      setSelectedTopic(route.topic);
+      setSearchQuery(route.searchQuery);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   const inviteToken = new URLSearchParams(window.location.search).get("token");
 
@@ -64,33 +184,47 @@ export const App: React.FC = () => {
 
   const loadCurrentView = useCallback(async () => {
     if (!user) return;
-    if (tab === "today") {
-      const data = await api.feedToday();
-      setTodayBlocks(data.blocks);
-      setRerankedByLlm(data.reranked_by_llm);
-    } else if (tab === "chronological") {
-      const data = await api.feedChronological(unreadOnly);
-      setChronoArticles(data.articles);
-    } else if (tab === "channels") {
-      const list = await api.listFeeds();
-      setFeeds(list);
-      if (selectedChannel) {
-        const ch = await api.feedChannel(selectedChannel.feed_id, false);
-        setChannelArticles(ch.articles);
+    setViewLoading(true);
+    try {
+      if (tab === "today") {
+        const data = await api.feedToday();
+        setTodayBlocks(data.blocks);
+        setRerankedByLlm(data.reranked_by_llm);
+      } else if (tab === "chronological") {
+        const data = await api.feedChronological(unreadOnly);
+        setChronoArticles(data.articles);
+      } else if (tab === "channels") {
+        const list = await api.listFeeds();
+        setFeeds(list);
+        if (selectedChannelId) {
+          const found = list.find((f) => f.feed_id === selectedChannelId) || null;
+          setSelectedChannel(found);
+          if (found) {
+            const ch = await api.feedChannel(found.feed_id, false);
+            setChannelArticles(ch.articles);
+          }
+        } else {
+          setSelectedChannel(null);
+        }
+      } else if (tab === "topics") {
+        const list = await api.listTopics();
+        setTopics(list);
+        const activeTopic = selectedTopic || list[0]?.topic || null;
+        setSelectedTopic(activeTopic);
+        if (activeTopic) {
+          const arts = await api.feedTopic(activeTopic);
+          setTopicArticles(arts.articles);
+        } else {
+          setTopicArticles([]);
+        }
+      } else if (tab === "search" && searchQuery.trim()) {
+        const res = await api.search(searchQuery.trim());
+        setSearchResults(res.articles);
       }
-    } else if (tab === "topics") {
-      const list = await api.listTopics();
-      setTopics(list);
-      const activeTopic = selectedTopic || list[0]?.topic || null;
-      setSelectedTopic(activeTopic);
-      if (activeTopic) {
-        const arts = await api.feedTopic(activeTopic);
-        setTopicArticles(arts.articles);
-      } else {
-        setTopicArticles([]);
-      }
+    } finally {
+      setViewLoading(false);
     }
-  }, [user, tab, unreadOnly, selectedChannel, selectedTopic]);
+  }, [user, tab, unreadOnly, selectedChannelId, selectedTopic, searchQuery]);
 
   useEffect(() => {
     loadCurrentView().catch(() => {});
@@ -114,35 +248,60 @@ export const App: React.FC = () => {
     setOpenArticleId(a.id);
   };
 
-  const handleFeedback = async (a: ArticleSummaryDto, value: number) => {
-    await api.sendEvents([
-      {
-        event_id: newEventId(),
-        article_id: a.id,
-        occurred_at: new Date().toISOString(),
-        type: "explicit_feedback",
-        feedback_value: value,
-      },
-    ]);
-    loadCurrentView().catch(() => {});
+  const patchArticleInLists = useCallback(
+    (articleId: string, patch: Partial<ArticleSummaryDto>) => {
+      const apply = (list: ArticleSummaryDto[]) =>
+        list.map((item) => (item.id === articleId ? { ...item, ...patch } : item));
+      setTodayBlocks((prev) =>
+        prev.map((block) => ({ ...block, articles: apply(block.articles) }))
+      );
+      setChronoArticles(apply);
+      setChannelArticles(apply);
+      setTopicArticles(apply);
+      setSearchResults(apply);
+    },
+    []
+  );
+
+  const handleFeedback = (a: ArticleSummaryDto, value: number) => {
+    // Immediate optimistic update so icon fills & animates without waiting on network
+    patchArticleInLists(a.id, { explicit_feedback: value });
+    api
+      .sendEvents([
+        {
+          event_id: newEventId(),
+          article_id: a.id,
+          occurred_at: new Date().toISOString(),
+          type: "explicit_feedback",
+          feedback_value: value,
+        },
+      ])
+      .catch(() => {
+        patchArticleInLists(a.id, { explicit_feedback: a.explicit_feedback });
+      });
   };
 
-  const handleBookmark = async (a: ArticleSummaryDto) => {
-    await api.sendEvents([
-      {
-        event_id: newEventId(),
-        article_id: a.id,
-        occurred_at: new Date().toISOString(),
-        type: a.bookmarked_at ? "unbookmark" : "bookmark",
-      },
-    ]);
-    loadCurrentView().catch(() => {});
+  const handleBookmark = (a: ArticleSummaryDto) => {
+    const nextBookmarkedAt = a.bookmarked_at ? null : new Date().toISOString();
+    patchArticleInLists(a.id, { bookmarked_at: nextBookmarkedAt });
+    api
+      .sendEvents([
+        {
+          event_id: newEventId(),
+          article_id: a.id,
+          occurred_at: new Date().toISOString(),
+          type: a.bookmarked_at ? "unbookmark" : "bookmark",
+        },
+      ])
+      .catch(() => {
+        patchArticleInLists(a.id, { bookmarked_at: a.bookmarked_at });
+      });
   };
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
-    setTab("search");
+    navigate("search", { q: searchQuery.trim() });
     const res = await api.search(searchQuery.trim());
     setSearchResults(res.articles);
   };
@@ -153,7 +312,20 @@ export const App: React.FC = () => {
   };
 
   if (!authChecked) {
-    return <div className="main-container">Loading Broadsheet…</div>;
+    return (
+      <div className="main-container">
+        <div className="magazine-stack">
+          <div className="loading-banner">
+            <RefreshCw size={15} className="spin" /> Loading Broadsheet…
+          </div>
+          <div className="skeleton skeleton-hero" />
+          <div className="grid-pair">
+            <div className="skeleton skeleton-card" />
+            <div className="skeleton skeleton-card" />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!user) {
@@ -172,28 +344,25 @@ export const App: React.FC = () => {
           <nav className="nav-tabs" aria-label="Primary">
             <button
               className={`nav-tab ${tab === "today" ? "active" : ""}`}
-              onClick={() => setTab("today")}
+              onClick={() => navigate("today")}
             >
               <Sparkles size={15} /> Today
             </button>
             <button
               className={`nav-tab ${tab === "topics" ? "active" : ""}`}
-              onClick={() => setTab("topics")}
+              onClick={() => navigate("topics")}
             >
               <Compass size={15} /> Topics
             </button>
             <button
               className={`nav-tab ${tab === "channels" ? "active" : ""}`}
-              onClick={() => {
-                setSelectedChannel(null);
-                setTab("channels");
-              }}
+              onClick={() => navigate("channels")}
             >
               <Newspaper size={15} /> Channels
             </button>
             <button
               className={`nav-tab ${tab === "chronological" ? "active" : ""}`}
-              onClick={() => setTab("chronological")}
+              onClick={() => navigate("chronological")}
             >
               <Clock size={15} /> Chronological
             </button>
@@ -214,7 +383,7 @@ export const App: React.FC = () => {
             <button
               className="btn"
               title="Interest Profile"
-              onClick={() => setTab("profile")}
+              onClick={() => navigate("profile")}
             >
               <User size={15} />
             </button>
@@ -241,7 +410,15 @@ export const App: React.FC = () => {
               </span>
             </div>
 
-            {todayBlocks.length === 0 ? (
+            {viewLoading && todayBlocks.length === 0 ? (
+              <div className="magazine-stack">
+                <div className="skeleton skeleton-hero" />
+                <div className="grid-pair">
+                  <div className="skeleton skeleton-card" />
+                  <div className="skeleton skeleton-card" />
+                </div>
+              </div>
+            ) : todayBlocks.length === 0 ? (
               <div className="empty-state">
                 <h3>Your Today edition is empty</h3>
                 <p>Add an RSS feed or a Playwright-shimmed website to start curating stories.</p>
@@ -277,7 +454,7 @@ export const App: React.FC = () => {
                 <button
                   key={t.topic}
                   className={`chip ${selectedTopic === t.topic ? "active" : ""}`}
-                  onClick={() => setSelectedTopic(t.topic)}
+                  onClick={() => navigate("topics", { topic: t.topic })}
                 >
                   {t.topic} ({t.unread_count})
                 </button>
@@ -311,7 +488,13 @@ export const App: React.FC = () => {
                 <Plus size={15} /> Add Feed
               </button>
             </div>
-            {feeds.length === 0 ? (
+            {viewLoading && feeds.length === 0 ? (
+              <div className="channels-grid">
+                <div className="skeleton skeleton-card" />
+                <div className="skeleton skeleton-card" />
+                <div className="skeleton skeleton-card" />
+              </div>
+            ) : feeds.length === 0 ? (
               <div className="empty-state">No subscribed channels yet.</div>
             ) : (
               <div className="channels-grid">
@@ -320,7 +503,7 @@ export const App: React.FC = () => {
                     <div
                       className="channel-banner"
                       style={{ background: f.brand_color_hex || "#1E293B", cursor: "pointer" }}
-                      onClick={() => setSelectedChannel(f)}
+                      onClick={() => navigate("channels", { channelId: f.feed_id })}
                     >
                       <PublisherMark
                         title={f.custom_title || f.title}
@@ -385,7 +568,7 @@ export const App: React.FC = () => {
               <h1 className="section-title">
                 {selectedChannel.custom_title || selectedChannel.title}
               </h1>
-              <button className="btn" onClick={() => setSelectedChannel(null)}>
+              <button className="btn" onClick={() => navigate("channels")}>
                 All Channels
               </button>
             </div>
@@ -416,7 +599,13 @@ export const App: React.FC = () => {
                 Unread only
               </label>
             </div>
-            {chronoArticles.length === 0 ? (
+            {viewLoading && chronoArticles.length === 0 ? (
+              <div className="magazine-stack">
+                <div className="skeleton skeleton-row" />
+                <div className="skeleton skeleton-row" />
+                <div className="skeleton skeleton-row" />
+              </div>
+            ) : chronoArticles.length === 0 ? (
               <div className="empty-state">No articles found.</div>
             ) : (
               <div className="compact-list">

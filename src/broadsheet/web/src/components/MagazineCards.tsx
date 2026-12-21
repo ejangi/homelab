@@ -177,28 +177,25 @@ export const EditorialCard: React.FC<CardActionsProps> = ({
         </span>
         <span style={{ display: "inline-flex", gap: 4 }}>
           <button
-            className="btn-ghost"
+            className={`btn-ghost action-btn ${a.explicit_feedback > 0 ? "is-liked pop" : ""}`}
             title="Suggest More"
-            onClick={() => onFeedback(a, 2)}
-            style={{ color: a.explicit_feedback > 0 ? "var(--accent)" : undefined }}
+            onClick={() => onFeedback(a, a.explicit_feedback > 0 ? 0 : 2)}
           >
-            <ThumbsUp size={14} />
+            <ThumbsUp size={15} fill={a.explicit_feedback > 0 ? "currentColor" : "none"} />
           </button>
           <button
-            className="btn-ghost"
+            className={`btn-ghost action-btn ${a.explicit_feedback < 0 ? "is-disliked pop" : ""}`}
             title="Suggest Less"
-            onClick={() => onFeedback(a, -2)}
-            style={{ color: a.explicit_feedback < 0 ? "var(--accent)" : undefined }}
+            onClick={() => onFeedback(a, a.explicit_feedback < 0 ? 0 : -2)}
           >
-            <ThumbsDown size={14} />
+            <ThumbsDown size={15} fill={a.explicit_feedback < 0 ? "currentColor" : "none"} />
           </button>
           <button
-            className="btn-ghost"
+            className={`btn-ghost action-btn ${a.bookmarked_at ? "is-bookmarked pop" : ""}`}
             title="Bookmark"
             onClick={() => onBookmark(a)}
-            style={{ color: a.bookmarked_at ? "var(--accent)" : undefined }}
           >
-            <Bookmark size={14} fill={a.bookmarked_at ? "currentColor" : "none"} />
+            <Bookmark size={15} fill={a.bookmarked_at ? "currentColor" : "none"} />
           </button>
         </span>
       </div>
@@ -247,14 +244,26 @@ export const CompactArticleRow: React.FC<CardActionsProps> = ({
       >
         <span>{formatRelativeTime(a.published_at)}</span>
         <span>{Math.max(1, Math.round(a.expected_read_seconds / 60))} min</span>
-        <button className="btn-ghost" title="Suggest More" onClick={() => onFeedback(a, 2)}>
-          <ThumbsUp size={13} />
+        <button
+          className={`btn-ghost action-btn ${a.explicit_feedback > 0 ? "is-liked pop" : ""}`}
+          title="Suggest More"
+          onClick={() => onFeedback(a, a.explicit_feedback > 0 ? 0 : 2)}
+        >
+          <ThumbsUp size={14} fill={a.explicit_feedback > 0 ? "currentColor" : "none"} />
         </button>
-        <button className="btn-ghost" title="Suggest Less" onClick={() => onFeedback(a, -2)}>
-          <ThumbsDown size={13} />
+        <button
+          className={`btn-ghost action-btn ${a.explicit_feedback < 0 ? "is-disliked pop" : ""}`}
+          title="Suggest Less"
+          onClick={() => onFeedback(a, a.explicit_feedback < 0 ? 0 : -2)}
+        >
+          <ThumbsDown size={14} fill={a.explicit_feedback < 0 ? "currentColor" : "none"} />
         </button>
-        <button className="btn-ghost" title="Bookmark" onClick={() => onBookmark(a)}>
-          <Bookmark size={13} fill={a.bookmarked_at ? "currentColor" : "none"} />
+        <button
+          className={`btn-ghost action-btn ${a.bookmarked_at ? "is-bookmarked pop" : ""}`}
+          title="Bookmark"
+          onClick={() => onBookmark(a)}
+        >
+          <Bookmark size={14} fill={a.bookmarked_at ? "currentColor" : "none"} />
         </button>
       </div>
     </div>

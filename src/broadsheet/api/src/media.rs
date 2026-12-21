@@ -133,11 +133,22 @@ pub async fn process_feature_image_candidates(
             continue;
         }
 
-        let decoded = match image::load_from_memory(&bytes) {
-            Ok(img) => img,
-            Err(_) => continue,
+        // Offload CPU-heavy image decode, dHash, resize, and WebP encoding to blocking thread pool
+        // so background article ingestion never stalls Tokio HTTP worker threads.
+        let bytes_vec = bytes.to_vec();
+        let max_w = if hero_eligible { 1400u32 } else { 800u32 };
+        let (phash, webp_bytes) = match tokio::task::spawn_blocking(move || -> anyhow::Result<(i64, Vec<u8>)> {
+            let decoded = image::load_from_memory(&bytes_vec)?;
+            let phash = compute_dhash(&decoded);
+            let resized = resize_image(&decoded, max_w)?;
+            let webp = encode_webp(&resized)?;
+            Ok((phash, webp))
+        })
+        .await
+        {
+            Ok(Ok(pair)) => pair,
+            _ => continue,
         };
-        let phash = compute_dhash(&decoded);
 
         // Upsert into broadsheet_feed_image_hashes; discard sitewide default OG images (>= 3)
         let occ: i32 = match sqlx::query(
@@ -162,16 +173,6 @@ pub async fn process_feature_image_candidates(
         if occ >= 3 {
             continue;
         }
-
-        let max_w = if hero_eligible { 1400 } else { 800 };
-        let resized = match resize_image(&decoded, max_w) {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        let webp_bytes = match encode_webp(&resized) {
-            Ok(b) => b,
-            Err(_) => continue,
-        };
 
         let ym = Utc::now().format("%Y-%m").to_string();
         let rel_path = format!("thumbnails/{}/{}.webp", ym, article_id);
@@ -268,31 +269,35 @@ pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
         out.push_str(tag);
 
         let mut has_fill = false;
+        let mut has_xmlns = false;
         for attr in node.attributes() {
             let name = attr.name();
             let name_lower = name.to_lowercase();
             if name_lower.starts_with("on") {
                 continue;
             }
+            if name_lower == "xmlns" {
+                has_xmlns = true;
+            }
             let val = if name_lower == "fill" {
                 has_fill = true;
                 if attr.value().eq_ignore_ascii_case("none") {
                     "none".to_string()
                 } else {
-                    "currentColor".to_string()
+                    "#ffffff".to_string()
                 }
             } else if name_lower == "stroke" {
                 if attr.value().eq_ignore_ascii_case("none") {
                     "none".to_string()
                 } else {
-                    "currentColor".to_string()
+                    "#ffffff".to_string()
                 }
             } else if name_lower == "style" {
                 // Rewrite fill/stroke inside inline style
                 let fill_re = Regex::new(r"(?i)fill\s*:\s*(?!none\b)[^;]+").unwrap();
                 let stroke_re = Regex::new(r"(?i)stroke\s*:\s*(?!none\b)[^;]+").unwrap();
-                let s1 = fill_re.replace_all(attr.value(), "fill:currentColor");
-                stroke_re.replace_all(&s1, "stroke:currentColor").to_string()
+                let s1 = fill_re.replace_all(attr.value(), "fill:#ffffff");
+                stroke_re.replace_all(&s1, "stroke:#ffffff").to_string()
             } else {
                 attr.value().to_string()
             };
@@ -304,8 +309,13 @@ pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
             out.push('"');
         }
 
-        if tag_lower == "svg" && !has_fill {
-            out.push_str(" fill=\"currentColor\"");
+        if tag_lower == "svg" {
+            if !has_xmlns {
+                out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
+            }
+            if !has_fill {
+                out.push_str(" fill=\"#ffffff\"");
+            }
         }
 
         if !node.has_children() {

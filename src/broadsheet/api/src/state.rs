@@ -34,4 +34,5 @@ pub struct AppState {
     pub pending_registrations: Arc<RwLock<HashMap<Uuid, PendingRegistration>>>,
     pub pending_logins: Arc<RwLock<HashMap<Uuid, PendingLogin>>>,
     pub embedder: Arc<tokio::sync::Mutex<Option<fastembed::TextEmbedding>>>,
+    pub lm_studio_backoff_until: Arc<RwLock<Option<Instant>>>,
 }

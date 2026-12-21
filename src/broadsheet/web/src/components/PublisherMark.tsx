@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 
 interface Props {
   title: string;
@@ -13,11 +13,22 @@ export const PublisherMark: React.FC<Props> = ({
   logoFormat,
   onDark = false,
 }) => {
-  const showImage = logoUrl && logoFormat !== "wordmark_only";
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [logoUrl]);
+
+  const showImage = Boolean(logoUrl && logoFormat !== "wordmark_only" && !imgFailed);
   return (
     <span className={`publisher-mark ${onDark ? "on-dark" : "on-light"}`}>
       {showImage ? (
-        <img src={logoUrl} alt={title} loading="lazy" />
+        <img
+          src={logoUrl!}
+          alt={title}
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+        />
       ) : (
         <span>{title}</span>
       )}

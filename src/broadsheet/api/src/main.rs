@@ -259,6 +259,7 @@ fn build_state(config: Arc<Config>, pool: sqlx::PgPool) -> anyhow::Result<AppSta
         pending_registrations: Arc::new(RwLock::new(HashMap::new())),
         pending_logins: Arc::new(RwLock::new(HashMap::new())),
         embedder: Arc::new(Mutex::new(None)),
+        lm_studio_backoff_until: Arc::new(RwLock::new(None)),
     })
 }
 

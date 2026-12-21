@@ -35,6 +35,17 @@ async fn try_llm_rerank(
         return None;
     }
 
+    // Circuit breaker: skip LM Studio for 60s after an unreachable/timeout failure
+    // so GET /feed/today responds in ~15ms instead of waiting on a dead endpoint.
+    {
+        let guard = state.lm_studio_backoff_until.read().await;
+        if let Some(until) = *guard {
+            if std::time::Instant::now() < until {
+                return None;
+            }
+        }
+    }
+
     let dossier: serde_json::Value = sqlx::query_scalar(
         "SELECT dossier_json FROM broadsheet_user_taste_dossiers WHERE user_id = $1",
     )
@@ -85,18 +96,22 @@ async fn try_llm_rerank(
     });
 
     // Short timeout so Today feed stays snappy if GPU is cold/offline
-    let resp = state
+    let resp = match state
         .http
         .post(&endpoint)
         .bearer_auth(&state.config.lm_studio_api_key)
-        .timeout(std::time::Duration::from_secs(4))
+        .timeout(std::time::Duration::from_secs(2))
         .json(&payload)
         .send()
         .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => {
+            *state.lm_studio_backoff_until.write().await =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+            return None;
+        }
+    };
     let val: serde_json::Value = resp.json().await.ok()?;
     let raw = val.pointer("/choices/0/message/content")?.as_str()?;
     let parsed: RerankOutput = serde_json::from_str(raw).ok()?;

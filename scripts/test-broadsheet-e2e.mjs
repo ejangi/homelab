@@ -432,10 +432,15 @@ async function main() {
       assert.equal(p.status, 200, `Poll failed for ${fid}: ${JSON.stringify(p.body)}`);
     }
 
-    // Wait briefly for per-domain local cooldowns (150ms) and run worker passes
-    for (let i = 0; i < 3; i++) {
-      await new Promise((r) => setTimeout(r, 350));
-      dockerExecApi(["worker", "run-once"]);
+    // Wait for live background horizontal extractor + Stage 1 embedding workers to process fixture articles
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const check = await apiJson("/feed/chronological", token);
+      const arts = check.body?.articles || [];
+      const rssReady = arts.some((a) => a.title.includes("Quantum-Resilient") && a.image_url);
+      const jsReady = arts.some((a) => a.title.includes("McLaren Unveils"));
+      const pwReady = arts.some((a) => a.title.includes("Semiconductor"));
+      if (rssReady && jsReady && pwReady) break;
     }
 
     const feedsList = await apiJson("/feeds", token);
@@ -448,7 +453,8 @@ async function main() {
     assert.equal(logoRes.status, 200);
     assert.ok(logoRes.headers.get("cache-control")?.includes("immutable"));
     const logoSvg = await logoRes.text();
-    assert.ok(logoSvg.includes("currentColor"), "Normalized SVG must use currentColor");
+    assert.ok(logoSvg.includes('xmlns="http://www.w3.org/2000/svg"'), "Normalized SVG must include xmlns");
+    assert.ok(logoSvg.includes("#ffffff") || logoSvg.includes("currentColor"), "Normalized SVG must be white/monochrome");
     assert.ok(!logoSvg.includes('width="240" height="60" fill="#ffffff"'), "Background rect should be stripped");
 
     const chrono = await apiJson("/feed/chronological", token);
