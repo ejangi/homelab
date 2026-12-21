@@ -353,6 +353,44 @@ export async function fetchHtmlBrowser(
   }
 }
 
+function normalizedImageStem(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    const file = u.pathname.split("/").pop() || "";
+    return file
+      .toLowerCase()
+      .replace(/\.[a-z0-9]{2,5}$/, "") // strip extension
+      .replace(/[._-]\d{3,4}(x\d{3,4})?$/, "") // strip .1200, .3840, -1200x675
+      .replace(/[-_](scaled|large|medium|thumb|hero)$/, "");
+  } catch {
+    return rawUrl.toLowerCase();
+  }
+}
+
+function stripDuplicateHeroFromHtml(html: string, heroCandidates: string[]): string {
+  if (!html || heroCandidates.length === 0) return html;
+  const heroStems = new Set(
+    heroCandidates.slice(0, 3).map(normalizedImageStem).filter((s) => s.length >= 4)
+  );
+  if (heroStems.size === 0) return html;
+
+  const { document } = parseHTML(`<div id="__bs_dedupe">${html}</div>`);
+  const root = document.getElementById("__bs_dedupe");
+  if (!root) return html;
+  const firstImg = root.querySelector("img");
+  if (!firstImg) return html;
+  const src = firstImg.getAttribute("src") || "";
+  if (heroStems.has(normalizedImageStem(src))) {
+    const fig = firstImg.closest("figure");
+    if (fig && (fig.textContent || "").trim().length < 220) {
+      fig.remove();
+    } else {
+      firstImg.remove();
+    }
+  }
+  return root.innerHTML.trim();
+}
+
 export function extractFromHtml(
   html: string,
   url: string,
@@ -498,6 +536,9 @@ export function extractFromHtml(
     url,
     jsonLd.images
   );
+
+  // Remove duplicate leading body image when it matches the hero/og:image candidate
+  contentHtml = stripDuplicateHeroFromHtml(contentHtml, imageCandidates);
 
   return {
     title,

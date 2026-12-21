@@ -23,6 +23,47 @@ interface Props {
   onStateChanged: () => void;
 }
 
+/**
+ * Removes a duplicate leading hero image (or <figure>) at the very top of `content_html`
+ * when the Reader already displays `article.image_url` above the body.
+ */
+function stripLeadingHeroImage(html: string, hasHeroHeader: boolean): string {
+  if (!hasHeroHeader || !html) return html;
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const firstImg = doc.body.querySelector("img");
+    if (!firstImg) return html;
+
+    // Measure how much text precedes the first image in document order
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    let precedingChars = 0;
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (
+        firstImg.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING ||
+        firstImg.contains(node)
+      ) {
+        break;
+      }
+      precedingChars += (node.textContent || "").trim().length;
+    }
+
+    // If the first image sits right at the start of the article body (< 80 chars of intro text),
+    // it's the publisher's repeated hero/featured image — remove it (or its <figure> wrapper).
+    if (precedingChars < 80) {
+      const fig = firstImg.closest("figure");
+      if (fig && (fig.textContent || "").trim().length < 220) {
+        fig.remove();
+      } else {
+        firstImg.remove();
+      }
+    }
+    return doc.body.innerHTML;
+  } catch {
+    return html;
+  }
+}
+
 export const ReaderModal: React.FC<Props> = ({
   articleId,
   onClose,
@@ -276,7 +317,12 @@ export const ReaderModal: React.FC<Props> = ({
                 <div
                   className="reader-prose"
                   style={{ fontSize: `${fontSize}px` }}
-                  dangerouslySetInnerHTML={{ __html: article.content_html }}
+                  dangerouslySetInnerHTML={{
+                    __html: stripLeadingHeroImage(
+                      article.content_html,
+                      Boolean(article.image_url)
+                    ),
+                  }}
                 />
               )}
 
