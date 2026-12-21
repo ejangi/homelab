@@ -22,12 +22,13 @@ export function findShimForUrl(rawUrl: string): SiteShim | undefined {
   }
 
   for (const shim of SHIMS) {
-    for (const domain of shim.matchDomains) {
+    const domainMatched = shim.matchDomains.some((domain) => {
       const normalized = domain.toLowerCase();
-      if (hostname === normalized || hostname.endsWith(`.${normalized}`)) {
-        return shim;
-      }
-    }
+      return hostname === normalized || hostname.endsWith(`.${normalized}`);
+    });
+    if (!domainMatched) continue;
+    if (shim.matchUrlPattern && !shim.matchUrlPattern.test(rawUrl)) continue;
+    return shim;
   }
   return undefined;
 }

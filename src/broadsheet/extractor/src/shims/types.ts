@@ -25,6 +25,8 @@ export interface SiteShim {
   id: string;
   name: string;
   matchDomains: string[];
+  /** Optional URL pattern to scope a shim to specific sections/paths on a domain. */
+  matchUrlPattern?: RegExp;
   discoverItems(siteUrl: string, browser: Browser): Promise<RawShimItem[]>;
   extractArticle?(articleUrl: string, browser: Browser): Promise<ExtractedArticle>;
 }

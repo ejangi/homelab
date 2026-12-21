@@ -5,19 +5,20 @@ import { findShimForUrl } from "./shims/registry.js";
 import type { ProbeResponse } from "./shims/types.js";
 
 function looksLikeFeed(contentType: string, body: string): boolean {
-  const ct = contentType.toLowerCase();
-  if (
-    ct.includes("application/rss+xml") ||
-    ct.includes("application/atom+xml") ||
-    ct.includes("application/feed+json") ||
-    ct.includes("application/xml") ||
-    ct.includes("text/xml")
-  ) {
+  const head = body.slice(0, 4096).trimStart();
+  if (/^<oembed\b|<oembed\b/i.test(head)) return false;
+  if (/<rss\b|<feed\b|<rdf:RDF\b/i.test(head)) return true;
+  if (head.startsWith("{") && head.includes("https://jsonfeed.org/version")) {
     return true;
   }
-  const head = body.slice(0, 1024).trimStart();
-  if (/^<\?xml|^<rss\b|^<feed\b|^<rdf:RDF\b/i.test(head)) return true;
-  if (head.startsWith("{") && head.includes("https://jsonfeed.org/version")) {
+  const ct = contentType.toLowerCase();
+  if (
+    (ct.includes("application/rss+xml") ||
+      ct.includes("application/atom+xml") ||
+      ct.includes("application/feed+json")) &&
+    !head.toLowerCase().startsWith("<!doctype html") &&
+    !head.toLowerCase().startsWith("<html")
+  ) {
     return true;
   }
   return false;
@@ -110,20 +111,19 @@ function discoverAlternateFeedUrl(html: string, baseUrl: string): string | null 
     "application/atom+xml",
     "application/rss+xml",
     "application/feed+json",
-    "application/xml",
-    "text/xml",
   ];
   for (const preferred of preferredTypes) {
     for (const link of links) {
       const type = (link.getAttribute("type") || "").toLowerCase();
+      const href = (link.getAttribute("href") || "").trim();
+      if (!href || type.includes("oembed") || href.toLowerCase().includes("oembed")) {
+        continue;
+      }
       if (type.includes(preferred)) {
-        const href = link.getAttribute("href");
-        if (href) {
-          try {
-            return new URL(href, baseUrl).toString();
-          } catch {
-            // ignore
-          }
+        try {
+          return new URL(href, baseUrl).toString();
+        } catch {
+          // ignore
         }
       }
     }
@@ -164,7 +164,9 @@ const KNOWN_SITE_FEEDS: Record<string, string[]> = {
   "au.pcmag.com": ["https://au.pcmag.com/feed.xml"],
   "www.bloomberg.com": ["https://feeds.bloomberg.com/markets/news.rss"],
   "hbr.org": ["https://feeds.hbr.org/harvardbusiness"],
-  "www.soundonsound.com": ["https://www.soundonsound.com/news/sosrssfeed.php"],
+  "www.soundonsound.com": ["https://www.soundonsound.com/rss.xml", "https://www.soundonsound.com/news/sosrssfeed.php"],
+  "www.production-expert.com": ["https://www.production-expert.com/production-expert-1?format=rss"],
+  "www.gearpatrol.com": ["https://www.gearpatrol.com/feed/"],
 };
 
 export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {

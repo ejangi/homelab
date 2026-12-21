@@ -15,6 +15,14 @@ interface BulkRow {
   error?: string;
 }
 
+function canSubscribeProbe(p: ProbeResponse): boolean {
+  return (
+    p.status === "ready" ||
+    p.status === "paywalled_link_only" ||
+    (p.status === "needs_shim" && Boolean(p.suggested_shim_id))
+  );
+}
+
 export const AddFeedModal: React.FC<Props> = ({ onClose, onSubscribed }) => {
   const [mode, setMode] = useState<"single" | "bulk">("single");
   const [url, setUrl] = useState("");
@@ -96,7 +104,7 @@ export const AddFeedModal: React.FC<Props> = ({ onClose, onSubscribed }) => {
       );
       try {
         const res = await api.probeFeed(urls[i]);
-        const selectable = res.status !== "error" || Boolean(res.suggested_shim_id);
+        const selectable = canSubscribeProbe(res);
         setBulkRows((prev) =>
           prev.map((row, idx) =>
             idx === i
@@ -274,10 +282,14 @@ export const AddFeedModal: React.FC<Props> = ({ onClose, onSubscribed }) => {
                 <button
                   className="btn btn-accent"
                   onClick={handleSubscribe}
-                  disabled={subscribing || (probe.status === "error" && !probe.suggested_shim_id)}
+                  disabled={subscribing || !canSubscribeProbe(probe)}
                 >
                   <CheckCircle2 size={15} />
-                  {subscribing ? "Subscribing…" : "Subscribe"}
+                  {subscribing
+                    ? "Subscribing…"
+                    : canSubscribeProbe(probe)
+                      ? "Subscribe"
+                      : "Cannot subscribe (no feed or shim yet)"}
                 </button>
               </div>
             )}
@@ -350,7 +362,12 @@ export const AddFeedModal: React.FC<Props> = ({ onClose, onSubscribed }) => {
                     <input
                       type="checkbox"
                       checked={row.selected}
-                      disabled={bulkBusy || !row.probe || row.state === "subscribed"}
+                      disabled={
+                        bulkBusy ||
+                        !row.probe ||
+                        !canSubscribeProbe(row.probe) ||
+                        row.state === "subscribed"
+                      }
                       onChange={(e) =>
                         setBulkRows((prev) =>
                           prev.map((r, i) =>

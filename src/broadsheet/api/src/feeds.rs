@@ -166,6 +166,21 @@ pub async fn fetch_user_subscriptions(
         .collect())
 }
 
+fn normalize_url_for_dedupe(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match Url::parse(trimmed) {
+        Ok(mut u) => {
+            u.set_fragment(None);
+            let mut s = u.to_string();
+            if u.path() == "/" && u.query().is_none() && s.ends_with('/') {
+                s.pop();
+            }
+            s
+        }
+        Err(_) => trimmed.trim_end_matches('/').to_string(),
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/feeds",
@@ -187,7 +202,27 @@ pub async fn create_feed(
             "ready"
         });
 
-    let existing: Option<(Uuid,)> = if let Some(ref feed_url) = req.feed_url {
+    let norm_site_url = normalize_url_for_dedupe(&req.site_url);
+    let norm_feed_url = req
+        .feed_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_url_for_dedupe);
+    let norm_shim_id = req
+        .shim_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    if norm_feed_url.is_none() && norm_shim_id.is_none() {
+        return Err(AppError::BadRequest(
+            "Cannot subscribe: no valid feed URL or registered shim_id was provided".to_string(),
+        ));
+    }
+
+    let existing: Option<(Uuid,)> = if let Some(ref feed_url) = norm_feed_url {
         sqlx::query_as("SELECT id FROM broadsheet_feeds WHERE feed_url = $1")
             .bind(feed_url)
             .fetch_optional(&state.pool)
@@ -196,8 +231,8 @@ pub async fn create_feed(
         sqlx::query_as(
             "SELECT id FROM broadsheet_feeds WHERE site_url = $1 AND shim_id IS NOT DISTINCT FROM $2",
         )
-        .bind(&req.site_url)
-        .bind(&req.shim_id)
+        .bind(&norm_site_url)
+        .bind(&norm_shim_id)
         .fetch_optional(&state.pool)
         .await?
     };
@@ -216,12 +251,12 @@ pub async fn create_feed(
             RETURNING id
             "#,
         )
-        .bind(&req.site_url)
-        .bind(&req.feed_url)
+        .bind(&norm_site_url)
+        .bind(&norm_feed_url)
         .bind(&req.title)
         .bind(&req.description)
         .bind(status)
-        .bind(&req.shim_id)
+        .bind(&norm_shim_id)
         .bind(&brand_color)
         .fetch_one(&state.pool)
         .await?;
