@@ -1,0 +1,489 @@
+use std::path::Path;
+
+use chrono::Utc;
+use fast_image_resize::{images::Image, Resizer};
+use image::{DynamicImage, GenericImageView, ImageFormat, Rgba, RgbaImage};
+use regex::Regex;
+use sqlx::{PgPool, Row};
+use tracing::{info, warn};
+use url::Url;
+use uuid::Uuid;
+
+use crate::models::LogoCandidate;
+
+const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct ProcessedImage {
+    pub source_url: String,
+    pub local_path: String,
+    pub width: i32,
+    pub height: i32,
+    pub aspect_ratio: f32,
+    pub phash: i64,
+    pub hero_image_eligible: bool,
+}
+
+fn image_blocklist() -> Regex {
+    Regex::new(r"(?i)(1x1|pixel|spacer|avatar|gravatar|icon|logo|badge|emoji|share|feedburner|\.svg$|\.gif$)")
+        .expect("valid blocklist regex")
+}
+
+/// 64-bit difference hash (dHash) over a 9x8 grayscale thumbnail.
+pub fn compute_dhash(img: &DynamicImage) -> i64 {
+    let small = img
+        .resize_exact(9, 8, image::imageops::FilterType::Triangle)
+        .to_luma8();
+    let mut hash: u64 = 0;
+    for y in 0..8 {
+        for x in 0..8 {
+            let left = small.get_pixel(x, y)[0];
+            let right = small.get_pixel(x + 1, y)[0];
+            if left > right {
+                hash |= 1u64 << (y * 8 + x);
+            }
+        }
+    }
+    hash as i64
+}
+
+fn resize_image(img: &DynamicImage, max_width: u32) -> anyhow::Result<DynamicImage> {
+    let (w, h) = img.dimensions();
+    if w <= max_width || w == 0 || h == 0 {
+        return Ok(img.clone());
+    }
+    let new_w = max_width;
+    let new_h = ((h as f64) * (new_w as f64 / w as f64)).round().max(1.0) as u32;
+
+    let rgba = img.to_rgba8();
+    let src_image = Image::from_vec_u8(w, h, rgba.into_raw(), fast_image_resize::PixelType::U8x4)?;
+    let mut dst_image = Image::new(new_w, new_h, fast_image_resize::PixelType::U8x4);
+    let mut resizer = Resizer::new();
+    resizer.resize(&src_image, &mut dst_image, None)?;
+    let out_rgba = RgbaImage::from_raw(new_w, new_h, dst_image.into_vec())
+        .ok_or_else(|| anyhow::anyhow!("Failed to rebuild resized RGBA buffer"))?;
+    Ok(DynamicImage::ImageRgba8(out_rgba))
+}
+
+fn encode_webp(img: &DynamicImage) -> anyhow::Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut cursor, ImageFormat::WebP)?;
+    Ok(cursor.into_inner())
+}
+
+pub async fn process_feature_image_candidates(
+    http: &reqwest::Client,
+    pool: &PgPool,
+    media_dir: &Path,
+    feed_id: Uuid,
+    article_id: Uuid,
+    canonical_url: &str,
+    candidates: &[String],
+) -> Option<ProcessedImage> {
+    let blocklist = image_blocklist();
+    let base = Url::parse(canonical_url).ok();
+
+    for raw in candidates {
+        let resolved = match (&base, Url::parse(raw)) {
+            (_, Ok(u)) => u.to_string(),
+            (Some(b), Err(_)) => match b.join(raw) {
+                Ok(u) => u.to_string(),
+                Err(_) => continue,
+            },
+            (None, Err(_)) => continue,
+        };
+
+        if !resolved.starts_with("http://") && !resolved.starts_with("https://") {
+            continue;
+        }
+        if blocklist.is_match(&resolved) {
+            continue;
+        }
+
+        let resp = match http.get(&resolved).send().await {
+            Ok(r) if r.status().is_success() => r,
+            _ => continue,
+        };
+        if let Some(len) = resp.content_length() {
+            if len as usize > MAX_IMAGE_BYTES {
+                continue;
+            }
+        }
+        let bytes = match resp.bytes().await {
+            Ok(b) if !b.is_empty() && b.len() <= MAX_IMAGE_BYTES => b,
+            _ => continue,
+        };
+
+        let dims = match imagesize::blob_size(&bytes) {
+            Ok(d) if d.width > 0 && d.height > 0 => d,
+            _ => continue,
+        };
+        let width = dims.width as i32;
+        let height = dims.height as i32;
+        let aspect = (width as f32) / (height as f32);
+
+        // Dimension routing gate (Section 6.2)
+        if width < 300 || !(0.65..=2.5).contains(&aspect) {
+            continue;
+        }
+
+        let hero_eligible = width >= 1000 && (1.4..=2.2).contains(&aspect);
+        let grid_eligible = width >= 400 && (0.7..=2.4).contains(&aspect);
+        if !hero_eligible && !grid_eligible {
+            continue;
+        }
+
+        let decoded = match image::load_from_memory(&bytes) {
+            Ok(img) => img,
+            Err(_) => continue,
+        };
+        let phash = compute_dhash(&decoded);
+
+        // Upsert into broadsheet_feed_image_hashes; discard sitewide default OG images (>= 3)
+        let occ: i32 = match sqlx::query(
+            r#"
+            INSERT INTO broadsheet_feed_image_hashes (feed_id, image_phash, occurrence_count, last_seen_at)
+            VALUES ($1, $2, 1, now())
+            ON CONFLICT (feed_id, image_phash)
+            DO UPDATE SET occurrence_count = broadsheet_feed_image_hashes.occurrence_count + 1,
+                          last_seen_at = now()
+            RETURNING occurrence_count
+            "#,
+        )
+        .bind(feed_id)
+        .bind(phash)
+        .fetch_one(pool)
+        .await
+        {
+            Ok(row) => row.get("occurrence_count"),
+            Err(_) => 1,
+        };
+
+        if occ >= 3 {
+            continue;
+        }
+
+        let max_w = if hero_eligible { 1400 } else { 800 };
+        let resized = match resize_image(&decoded, max_w) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        let webp_bytes = match encode_webp(&resized) {
+            Ok(b) => b,
+            Err(_) => continue,
+        };
+
+        let ym = Utc::now().format("%Y-%m").to_string();
+        let rel_path = format!("thumbnails/{}/{}.webp", ym, article_id);
+        let full_path = media_dir.join(&rel_path);
+        if let Some(parent) = full_path.parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        if tokio::fs::write(&full_path, &webp_bytes).await.is_err() {
+            continue;
+        }
+
+        return Some(ProcessedImage {
+            source_url: resolved,
+            local_path: rel_path,
+            width,
+            height,
+            aspect_ratio: aspect,
+            phash,
+            hero_image_eligible: hero_eligible,
+        });
+    }
+
+    None
+}
+
+/// Sanitize and normalize an inline SVG logo to use `currentColor` and strip scripts/background rects.
+pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
+    let doc = roxmltree::Document::parse(raw_svg)
+        .map_err(|e| anyhow::anyhow!("Invalid SVG XML: {}", e))?;
+    let root = doc.root_element();
+    if root.tag_name().name().to_lowercase() != "svg" {
+        return Err(anyhow::anyhow!("Root element is not <svg>"));
+    }
+
+    let viewbox_dims: Option<(f64, f64)> = root.attribute("viewBox").and_then(|vb| {
+        let parts: Vec<f64> = vb
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<f64>().ok())
+            .collect();
+        if parts.len() == 4 && parts[2] > 0.0 && parts[3] > 0.0 {
+            Some((parts[2], parts[3]))
+        } else {
+            None
+        }
+    });
+
+    fn escape_xml_attr(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    }
+
+    fn write_node(
+        node: roxmltree::Node,
+        out: &mut String,
+        viewbox_dims: Option<(f64, f64)>,
+    ) {
+        if node.is_text() {
+            if let Some(t) = node.text() {
+                out.push_str(&escape_xml_attr(t));
+            }
+            return;
+        }
+        if !node.is_element() {
+            return;
+        }
+        let tag = node.tag_name().name();
+        let tag_lower = tag.to_lowercase();
+        if tag_lower == "script" || tag_lower == "foreignobject" {
+            return;
+        }
+
+        // Remove full-bleed background <rect> matching viewBox
+        if tag_lower == "rect" {
+            if let Some((vw, vh)) = viewbox_dims {
+                let rw = node
+                    .attribute("width")
+                    .and_then(|s| s.trim_end_matches("px").parse::<f64>().ok());
+                let rh = node
+                    .attribute("height")
+                    .and_then(|s| s.trim_end_matches("px").parse::<f64>().ok());
+                let is_pct_full =
+                    node.attribute("width") == Some("100%") && node.attribute("height") == Some("100%");
+                let is_vb_full = matches!((rw, rh), (Some(w), Some(h)) if (w - vw).abs() < 2.0 && (h - vh).abs() < 2.0);
+                if is_pct_full || is_vb_full {
+                    return;
+                }
+            }
+        }
+
+        out.push('<');
+        out.push_str(tag);
+
+        let mut has_fill = false;
+        for attr in node.attributes() {
+            let name = attr.name();
+            let name_lower = name.to_lowercase();
+            if name_lower.starts_with("on") {
+                continue;
+            }
+            let val = if name_lower == "fill" {
+                has_fill = true;
+                if attr.value().eq_ignore_ascii_case("none") {
+                    "none".to_string()
+                } else {
+                    "currentColor".to_string()
+                }
+            } else if name_lower == "stroke" {
+                if attr.value().eq_ignore_ascii_case("none") {
+                    "none".to_string()
+                } else {
+                    "currentColor".to_string()
+                }
+            } else if name_lower == "style" {
+                // Rewrite fill/stroke inside inline style
+                let fill_re = Regex::new(r"(?i)fill\s*:\s*(?!none\b)[^;]+").unwrap();
+                let stroke_re = Regex::new(r"(?i)stroke\s*:\s*(?!none\b)[^;]+").unwrap();
+                let s1 = fill_re.replace_all(attr.value(), "fill:currentColor");
+                stroke_re.replace_all(&s1, "stroke:currentColor").to_string()
+            } else {
+                attr.value().to_string()
+            };
+
+            out.push(' ');
+            out.push_str(name);
+            out.push_str("=\"");
+            out.push_str(&escape_xml_attr(&val));
+            out.push('"');
+        }
+
+        if tag_lower == "svg" && !has_fill {
+            out.push_str(" fill=\"currentColor\"");
+        }
+
+        if !node.has_children() {
+            out.push_str("/>");
+            return;
+        }
+        out.push('>');
+        for child in node.children() {
+            write_node(child, out, viewbox_dims);
+        }
+        out.push_str("</");
+        out.push_str(tag);
+        out.push('>');
+    }
+
+    let mut out = String::new();
+    write_node(root, &mut out, viewbox_dims);
+    Ok(out)
+}
+
+pub async fn normalize_and_save_logo(
+    http: &reqwest::Client,
+    media_dir: &Path,
+    feed_id: Uuid,
+    candidate: &LogoCandidate,
+) -> (Option<String>, String) {
+    let logos_dir = media_dir.join("logos");
+    let _ = tokio::fs::create_dir_all(&logos_dir).await;
+
+    if candidate.kind == "inline_svg" {
+        if let Some(svg) = &candidate.svg_markup {
+            if let Ok(clean) = normalize_svg_markup(svg) {
+                let rel = format!("logos/{}.svg", feed_id);
+                if tokio::fs::write(media_dir.join(&rel), clean.as_bytes())
+                    .await
+                    .is_ok()
+                {
+                    return (Some(rel), "svg_current_color".to_string());
+                }
+            }
+        }
+    }
+
+    if let Some(url) = &candidate.image_url {
+        if let Ok(resp) = http.get(url).send().await {
+            if resp.status().is_success() {
+                let content_type = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if let Ok(bytes) = resp.bytes().await {
+                    if content_type.contains("svg") || url.to_lowercase().ends_with(".svg") {
+                        if let Ok(svg_str) = std::str::from_utf8(&bytes) {
+                            if let Ok(clean) = normalize_svg_markup(svg_str) {
+                                let rel = format!("logos/{}.svg", feed_id);
+                                if tokio::fs::write(media_dir.join(&rel), clean.as_bytes())
+                                    .await
+                                    .is_ok()
+                                {
+                                    return (Some(rel), "svg_current_color".to_string());
+                                }
+                            }
+                        }
+                    } else if let Ok(img) = image::load_from_memory(&bytes) {
+                        let (w, h) = img.dimensions();
+                        let aspect = if h > 0 { w as f32 / h as f32 } else { 0.0 };
+                        if aspect < 1.3 {
+                            return (None, "wordmark_only".to_string());
+                        }
+                        let rgba = img.to_rgba8();
+                        let has_transparency = rgba.pixels().any(|p| p[3] < 245);
+                        if !has_transparency {
+                            return (None, "wordmark_only".to_string());
+                        }
+
+                        // Convert to white-on-transparent and trim transparent padding
+                        let mut min_x = w;
+                        let mut min_y = h;
+                        let mut max_x = 0u32;
+                        let mut max_y = 0u32;
+                        for (x, y, p) in rgba.enumerate_pixels() {
+                            if p[3] > 8 {
+                                min_x = min_x.min(x);
+                                min_y = min_y.min(y);
+                                max_x = max_x.max(x);
+                                max_y = max_y.max(y);
+                            }
+                        }
+                        if max_x >= min_x && max_y >= min_y {
+                            let tw = max_x - min_x + 1;
+                            let th = max_y - min_y + 1;
+                            let mut out = RgbaImage::new(tw, th);
+                            for y in 0..th {
+                                for x in 0..tw {
+                                    let a = rgba.get_pixel(min_x + x, min_y + y)[3];
+                                    out.put_pixel(x, y, Rgba([255, 255, 255, a]));
+                                }
+                            }
+                            if let Ok(webp) = encode_webp(&DynamicImage::ImageRgba8(out)) {
+                                let rel = format!("logos/{}.webp", feed_id);
+                                if tokio::fs::write(media_dir.join(&rel), &webp).await.is_ok() {
+                                    return (Some(rel), "webp_white_alpha".to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (None, "wordmark_only".to_string())
+}
+
+/// Daily Image Garbage Collector (Section 6.5). Never deletes `/data/media/logos/*`.
+pub async fn run_image_gc(pool: &PgPool, media_dir: &Path) -> anyhow::Result<usize> {
+    let rows = sqlx::query(
+        r#"
+        SELECT a.id, a.local_image_path
+        FROM broadsheet_articles a
+        WHERE a.local_image_path IS NOT NULL
+          AND a.local_image_path LIKE 'thumbnails/%'
+          AND NOT EXISTS (
+              SELECT 1 FROM broadsheet_user_article_states uas
+              WHERE uas.article_id = a.id AND uas.bookmarked_at IS NOT NULL
+          )
+          AND (
+              a.published_at < now() - interval '30 days'
+              OR (
+                  EXISTS (SELECT 1 FROM broadsheet_user_subscriptions us WHERE us.feed_id = a.feed_id)
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM broadsheet_user_subscriptions us
+                      LEFT JOIN broadsheet_user_article_states uas
+                          ON uas.user_id = us.user_id AND uas.article_id = a.id
+                      WHERE us.feed_id = a.feed_id
+                        AND (uas.first_seen_at IS NULL OR uas.first_seen_at >= now() - interval '14 days')
+                  )
+              )
+          )
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut deleted = 0usize;
+    for row in rows {
+        let article_id: Uuid = row.get("id");
+        let path: String = row.get("local_image_path");
+        if !path.starts_with("thumbnails/") {
+            continue;
+        }
+        let full = media_dir.join(&path);
+        if let Err(e) = tokio::fs::remove_file(&full).await {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warn!(path = %path, error = %e, "Failed removing GC thumbnail");
+            }
+        }
+        sqlx::query(
+            r#"
+            UPDATE broadsheet_articles
+            SET local_image_path = NULL,
+                hero_image_eligible = FALSE,
+                hero_visual_approved = FALSE,
+                updated_at = now()
+            WHERE id = $1
+            "#,
+        )
+        .bind(article_id)
+        .execute(pool)
+        .await?;
+        deleted += 1;
+    }
+
+    if deleted > 0 {
+        info!(deleted = deleted, "Daily image GC purged expired thumbnails");
+    }
+    Ok(deleted)
+}

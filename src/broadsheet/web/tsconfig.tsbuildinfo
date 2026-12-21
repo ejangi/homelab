@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/api/client.ts","./src/components/AddFeedModal.tsx","./src/components/AuthView.tsx","./src/components/InterestProfile.tsx","./src/components/MagazineCards.tsx","./src/components/PublisherMark.tsx","./src/components/ReaderModal.tsx"],"version":"5.9.3"}

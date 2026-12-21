@@ -1,0 +1,426 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use fastembed::{EmbeddingModel, InitOptions, TextEmbedding};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
+use tracing::{info, warn};
+use uuid::Uuid;
+
+use crate::state::AppState;
+
+pub fn vec_to_pgvector(v: &[f32]) -> String {
+    let mut s = String::with_capacity(v.len() * 10 + 2);
+    s.push('[');
+    for (i, x) in v.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&x.to_string());
+    }
+    s.push(']');
+    s
+}
+
+pub fn parse_pgvector(s: &str) -> Vec<f32> {
+    s.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(',')
+        .filter_map(|p| p.trim().parse::<f32>().ok())
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ArticleClassification {
+    /// 1 to 3 normalized topic tags (e.g., "Cybersecurity", "Artificial Intelligence", "World Politics", "Science", "Software Engineering")
+    pub topics: Vec<String>,
+    /// Editorial significance from 1 (trivial/clickbait) to 10 (major breaking event or landmark deep dive)
+    pub importance_score: u8,
+    /// One of: "breaking", "deep_dive", "opinion", "brief", "clickbait"
+    pub story_type: String,
+    /// True if headline relies on sensationalism, withheld context, or listicle bait
+    pub clickbait_penalty: bool,
+    /// Neutral, informative 18-to-25-word editorial summary for magazine cards
+    pub editorial_blurb: String,
+    /// Only evaluated when an image is attached: true if the image is a clean editorial photo/illustration without baked-in headline text, watermarks, or generic social-card banners
+    pub hero_visual_approved: bool,
+}
+
+async fn embed_texts(state: &AppState, inputs: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+    let cache_dir = state.config.fastembed_cache_dir.clone();
+    let mut guard = state.embedder.lock().await;
+    if guard.is_none() {
+        let _ = std::fs::create_dir_all(&cache_dir);
+        let init_cache = cache_dir.clone();
+        let model = tokio::task::spawn_blocking(move || {
+            TextEmbedding::try_new(
+                InitOptions::new(EmbeddingModel::NomicEmbedTextV15)
+                    .with_cache_dir(init_cache)
+                    .with_show_download_progress(false),
+            )
+        })
+        .await??;
+        *guard = Some(model);
+    }
+
+    let model = guard.take().expect("embedder initialized");
+    drop(guard);
+
+    let res = tokio::task::spawn_blocking(move || {
+        let out = model.embed(inputs, None);
+        (model, out)
+    })
+    .await?;
+
+    let mut guard = state.embedder.lock().await;
+    *guard = Some(res.0);
+    res.1.map_err(|e| anyhow::anyhow!("Embedding error: {}", e))
+}
+
+pub async fn embed_query_text(state: &AppState, query: &str) -> anyhow::Result<Vec<f32>> {
+    let mut vecs = embed_texts(state, vec![format!("search_query: {}", query)]).await?;
+    vecs.pop().ok_or_else(|| anyhow::anyhow!("No embedding returned"))
+}
+
+fn normalize_vec(v: &mut [f32]) {
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 1e-6 {
+        for x in v.iter_mut() {
+            *x /= norm;
+        }
+    }
+}
+
+fn first_n_words(text: &str, n: usize) -> String {
+    text.split_whitespace().take(n).collect::<Vec<_>>().join(" ")
+}
+
+/// Stage 1: CPU Embeddings (`fastembed` NomicEmbedTextV15) & 24h `pgvector` Story Clustering.
+pub async fn process_stage1_embeddings_batch(state: &AppState) -> anyhow::Result<usize> {
+    let mut tx = state.pool.begin().await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT id, title, COALESCE(content_text, summary_raw, '') AS body,
+               word_count, importance_score, hero_image_eligible
+        FROM broadsheet_articles
+        WHERE ai_status = 'pending'
+          AND extraction_status IN ('completed', 'paywalled', 'failed')
+        ORDER BY fetched_at ASC
+        LIMIT 8
+        FOR UPDATE SKIP LOCKED
+        "#,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+
+    if rows.is_empty() {
+        tx.commit().await?;
+        return Ok(0);
+    }
+
+    let mut inputs = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let title: String = r.get("title");
+        let body: String = r.get("body");
+        inputs.push(format!("search_document: {}\n\n{}", title, first_n_words(&body, 400)));
+    }
+
+    let embeddings = embed_texts(state, inputs).await?;
+    let mut processed = 0usize;
+
+    for (r, mut emb) in rows.into_iter().zip(embeddings.into_iter()) {
+        normalize_vec(&mut emb);
+        let article_id: Uuid = r.get("id");
+        let title: String = r.get("title");
+        let word_count: i32 = r.get("word_count");
+        let importance_score: i16 = r.get("importance_score");
+        let hero_image_eligible: bool = r.get("hero_image_eligible");
+        let vec_str = vec_to_pgvector(&emb);
+
+        // Story clustering: match existing cluster updated within 24 hours where cosine distance < 0.22
+        let matched = sqlx::query(
+            r#"
+            SELECT c.id, c.centroid::text AS centroid_text, c.article_count,
+                   la.importance_score AS lead_importance,
+                   la.hero_image_eligible AS lead_hero_eligible
+            FROM broadsheet_story_clusters c
+            LEFT JOIN broadsheet_articles la ON la.id = c.lead_article_id
+            WHERE c.updated_at >= now() - interval '24 hours'
+              AND (c.centroid <=> $1::vector) < 0.22
+            ORDER BY (c.centroid <=> $1::vector) ASC
+            LIMIT 1
+            "#,
+        )
+        .bind(&vec_str)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let cluster_id: Option<Uuid> = if let Some(c) = matched {
+            let cid: Uuid = c.get("id");
+            let old_centroid_text: String = c.get("centroid_text");
+            let old_centroid = parse_pgvector(&old_centroid_text);
+            let count: i32 = c.get("article_count");
+            let lead_imp: i16 = c.get::<Option<i16>, _>("lead_importance").unwrap_or(0);
+            let lead_hero: bool = c.get::<Option<bool>, _>("lead_hero_eligible").unwrap_or(false);
+
+            let mut new_c: Vec<f32> = old_centroid
+                .iter()
+                .zip(emb.iter())
+                .map(|(old, new)| (*old * (count as f32) + *new) / ((count + 1) as f32))
+                .collect();
+            normalize_vec(&mut new_c);
+            let new_c_str = vec_to_pgvector(&new_c);
+            let promote = importance_score > lead_imp || (hero_image_eligible && !lead_hero);
+
+            sqlx::query(
+                r#"
+                UPDATE broadsheet_story_clusters
+                SET centroid = $2::vector,
+                    article_count = article_count + 1,
+                    lead_article_id = CASE WHEN $3 THEN $4 ELSE lead_article_id END,
+                    updated_at = now()
+                WHERE id = $1
+                "#,
+            )
+            .bind(cid)
+            .bind(&new_c_str)
+            .bind(promote)
+            .bind(article_id)
+            .execute(&mut *tx)
+            .await?;
+            Some(cid)
+        } else if word_count >= 150 {
+            let row = sqlx::query(
+                r#"
+                INSERT INTO broadsheet_story_clusters (headline, lead_article_id, centroid, article_count)
+                VALUES ($1, $2, $3::vector, 1)
+                RETURNING id
+                "#,
+            )
+            .bind(&title)
+            .bind(article_id)
+            .bind(&vec_str)
+            .fetch_one(&mut *tx)
+            .await?;
+            Some(row.get("id"))
+        } else {
+            None
+        };
+
+        sqlx::query(
+            r#"
+            UPDATE broadsheet_articles
+            SET embedding = $2::vector,
+                cluster_id = $3,
+                ai_status = 'embedded',
+                updated_at = now()
+            WHERE id = $1
+            "#,
+        )
+        .bind(article_id)
+        .bind(&vec_str)
+        .bind(cluster_id)
+        .execute(&mut *tx)
+        .await?;
+
+        processed += 1;
+    }
+
+    tx.commit().await?;
+    if processed > 0 {
+        info!(processed = processed, "Stage 1 embedded & clustered articles");
+    }
+    Ok(processed)
+}
+
+/// Stage 2: LM Studio Gemma 4 Classification (`SKIP LOCKED`) with multimodal hero check & offline backoff.
+pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, title, author, COALESCE(content_text, summary_raw, '') AS body,
+               local_image_path, hero_image_eligible, ai_attempts, cluster_id
+        FROM broadsheet_articles
+        WHERE ai_status = 'embedded' AND ai_next_retry_at <= now()
+        ORDER BY ai_next_retry_at ASC, fetched_at ASC
+        LIMIT 5
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let schema = schemars::schema_for!(ArticleClassification);
+    let schema_json = serde_json::to_value(&schema)?;
+    let endpoint = format!(
+        "{}/chat/completions",
+        state.config.lm_studio_url.trim_end_matches('/')
+    );
+
+    let mut completed = 0usize;
+    for r in rows {
+        let article_id: Uuid = r.get("id");
+        let title: String = r.get("title");
+        let author: Option<String> = r.get("author");
+        let body: String = r.get("body");
+        let local_image_path: Option<String> = r.get("local_image_path");
+        let hero_image_eligible: bool = r.get("hero_image_eligible");
+        let ai_attempts: i32 = r.get("ai_attempts");
+        let cluster_id: Option<Uuid> = r.get("cluster_id");
+
+        let prompt_text = format!(
+            "Classify the following news article for an editorial magazine reader.\n\nTitle: {}\nAuthor: {}\nContent:\n{}",
+            title,
+            author.as_deref().unwrap_or("Unknown"),
+            first_n_words(&body, 500)
+        );
+
+        let mut user_content = vec![serde_json::json!({
+            "type": "text",
+            "text": prompt_text
+        })];
+
+        if hero_image_eligible {
+            if let Some(ref rel) = local_image_path {
+                if let Ok(bytes) = tokio::fs::read(state.config.media_dir.join(rel)).await {
+                    let b64 = STANDARD.encode(&bytes);
+                    user_content.push(serde_json::json!({
+                        "type": "image_url",
+                        "image_url": {
+                            "url": format!("data:image/webp;base64,{}", b64)
+                        }
+                    }));
+                }
+            }
+        }
+
+        let payload = serde_json::json!({
+            "model": state.config.lm_studio_model,
+            "ttl": state.config.lm_studio_ttl_seconds,
+            "temperature": 0.0,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are an editorial news curator. Output strict JSON matching the schema. Keep editorial_blurb neutral and 18-25 words."
+                },
+                {
+                    "role": "user",
+                    "content": user_content
+                }
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "article_classification",
+                    "strict": true,
+                    "schema": schema_json
+                }
+            }
+        });
+
+        let resp = state
+            .http
+            .post(&endpoint)
+            .bearer_auth(&state.config.lm_studio_api_key)
+            .timeout(std::time::Duration::from_secs(60))
+            .json(&payload)
+            .send()
+            .await;
+
+        let parsed: Option<ArticleClassification> = match resp {
+            Ok(res) if res.status().is_success() => {
+                let val: serde_json::Value = res.json().await.unwrap_or_default();
+                val.pointer("/choices/0/message/content")
+                    .and_then(|c| c.as_str())
+                    .and_then(|s| serde_json::from_str::<ArticleClassification>(s).ok())
+            }
+            Ok(res) => {
+                warn!(status = %res.status(), article_id = %article_id, "LM Studio returned non-200");
+                None
+            }
+            Err(e) => {
+                warn!(error = %e, article_id = %article_id, "LM Studio unreachable; scheduling backoff");
+                None
+            }
+        };
+
+        if let Some(cls) = parsed {
+            let story_type = match cls.story_type.as_str() {
+                "breaking" | "deep_dive" | "opinion" | "brief" | "clickbait" => cls.story_type.clone(),
+                _ => "brief".to_string(),
+            };
+            let importance = cls.importance_score.clamp(1, 10) as i16;
+            let hero_approved = hero_image_eligible && cls.hero_visual_approved;
+            let topics: Vec<String> = cls
+                .topics
+                .iter()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .take(3)
+                .collect();
+            let meta = serde_json::json!({
+                "clickbait_penalty": cls.clickbait_penalty,
+                "model": state.config.lm_studio_model,
+            });
+
+            sqlx::query(
+                r#"
+                UPDATE broadsheet_articles
+                SET ai_status = 'completed',
+                    ai_metadata = $2,
+                    importance_score = $3,
+                    story_type = $4,
+                    editorial_blurb = $5,
+                    topics = $6,
+                    hero_visual_approved = $7,
+                    updated_at = now()
+                WHERE id = $1
+                "#,
+            )
+            .bind(article_id)
+            .bind(&meta)
+            .bind(importance)
+            .bind(&story_type)
+            .bind(&cls.editorial_blurb)
+            .bind(&topics)
+            .bind(hero_approved)
+            .execute(&state.pool)
+            .await?;
+
+            if let (Some(cid), Some(primary_topic)) = (cluster_id, topics.first()) {
+                let _ = sqlx::query(
+                    "UPDATE broadsheet_story_clusters SET primary_topic = COALESCE(primary_topic, $2) WHERE id = $1",
+                )
+                .bind(cid)
+                .bind(primary_topic)
+                .execute(&state.pool)
+                .await;
+            }
+            completed += 1;
+        } else {
+            let next_attempts = ai_attempts + 1;
+            let backoff_secs = (30i64 * (1i64 << next_attempts.min(10))).min(1800);
+            sqlx::query(
+                r#"
+                UPDATE broadsheet_articles
+                SET ai_attempts = $2,
+                    ai_next_retry_at = now() + make_interval(secs => $3::double precision)
+                WHERE id = $1
+                "#,
+            )
+            .bind(article_id)
+            .bind(next_attempts)
+            .bind(backoff_secs as f64)
+            .execute(&state.pool)
+            .await?;
+            break;
+        }
+    }
+
+    if completed > 0 {
+        info!(completed = completed, "Stage 2 LLM classified articles");
+    }
+    Ok(completed)
+}

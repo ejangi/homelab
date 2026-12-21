@@ -1,0 +1,339 @@
+use std::collections::{HashMap, HashSet};
+
+use axum::{extract::State, Json};
+use chrono::Utc;
+use rand::Rng;
+use serde::Deserialize;
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::{
+    articles::{attach_cluster_siblings, load_cluster_siblings_map, row_to_article_summary},
+    auth::AuthUser,
+    error::AppResult,
+    models::{ArticleSummaryDto, MagazineBlockDto, TodayFeedResponse},
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+struct RerankItem {
+    id: Uuid,
+    reason_badge: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RerankOutput {
+    leads: Vec<RerankItem>,
+}
+
+async fn try_llm_rerank(
+    state: &AppState,
+    user_id: Uuid,
+    candidates: &[ArticleSummaryDto],
+) -> Option<Vec<RerankItem>> {
+    if candidates.len() < 4 {
+        return None;
+    }
+
+    let dossier: serde_json::Value = sqlx::query_scalar(
+        "SELECT dossier_json FROM broadsheet_user_taste_dossiers WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| serde_json::json!({}));
+
+    let top15: Vec<serde_json::Value> = candidates
+        .iter()
+        .take(15)
+        .map(|a| {
+            serde_json::json!({
+                "id": a.id,
+                "title": a.title,
+                "feed": a.feed_title,
+                "topics": a.topics,
+                "story_type": a.story_type,
+                "importance": a.importance_score,
+                "blurb": a.editorial_blurb,
+            })
+        })
+        .collect();
+
+    let endpoint = format!(
+        "{}/chat/completions",
+        state.config.lm_studio_url.trim_end_matches('/')
+    );
+    let payload = serde_json::json!({
+        "model": state.config.lm_studio_model,
+        "ttl": state.config.lm_studio_ttl_seconds,
+        "temperature": 0.1,
+        "messages": [
+            {
+                "role": "system",
+                "content": "Pick the top 4 lead stories for the reader. Respond with JSON only: {\"leads\":[{\"id\":\"uuid\",\"reason_badge\":\"Short • Topic\"}]}"
+            },
+            {
+                "role": "user",
+                "content": serde_json::json!({
+                    "reader_dossier": dossier,
+                    "candidates": top15
+                }).to_string()
+            }
+        ]
+    });
+
+    // Short timeout so Today feed stays snappy if GPU is cold/offline
+    let resp = state
+        .http
+        .post(&endpoint)
+        .bearer_auth(&state.config.lm_studio_api_key)
+        .timeout(std::time::Duration::from_secs(4))
+        .json(&payload)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let val: serde_json::Value = resp.json().await.ok()?;
+    let raw = val.pointer("/choices/0/message/content")?.as_str()?;
+    let parsed: RerankOutput = serde_json::from_str(raw).ok()?;
+    Some(parsed.leads)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/feed/today",
+    responses((status = 200, body = TodayFeedResponse))
+)]
+pub async fn feed_today(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> AppResult<Json<TodayFeedResponse>> {
+    // Section 7.3: Candidate Scoring (SQL + pgvector, last 72h, unread, unmuted feeds)
+    let rows = sqlx::query(
+        r#"
+        WITH scored AS (
+            SELECT
+                a.id, a.feed_id, COALESCE(us.custom_title, f.title) AS feed_title,
+                f.logo_path AS feed_logo_path, f.logo_format AS feed_logo_format,
+                f.brand_color_hex AS feed_brand_color_hex,
+                a.canonical_url, a.title, a.author, a.published_at, a.summary_raw,
+                a.editorial_blurb, a.word_count, a.expected_read_seconds, a.is_paywalled,
+                a.local_image_path, a.image_width, a.image_height,
+                a.hero_image_eligible, a.hero_visual_approved,
+                a.importance_score, a.story_type, a.topics, a.cluster_id,
+                uas.read_at, uas.bookmarked_at, uas.explicit_feedback,
+                COALESCE(c.article_count, 1) AS cluster_article_count,
+                COALESCE((
+                    SELECT MAX(1.0 - (a.embedding <=> tc.centroid))
+                    FROM broadsheet_user_taste_clusters tc
+                    WHERE tc.user_id = $1 AND tc.polarity = 1 AND a.embedding IS NOT NULL
+                ), 0.0) AS max_pos_sim,
+                COALESCE((
+                    SELECT MAX(1.0 - (a.embedding <=> tc.centroid))
+                    FROM broadsheet_user_taste_clusters tc
+                    WHERE tc.user_id = $1 AND tc.polarity = -1 AND a.embedding IS NOT NULL
+                ), 0.0) AS max_neg_sim,
+                COALESCE((
+                    SELECT SUM(
+                        ua.score * exp(-(ln(2.0)/14.0) * EXTRACT(EPOCH FROM (now() - ua.last_updated_at)) / 86400.0)
+                    )
+                    FROM broadsheet_user_affinities ua
+                    WHERE ua.user_id = $1
+                      AND (
+                          (ua.entity_type = 'feed' AND ua.entity_value = a.feed_id::text)
+                          OR (ua.entity_type = 'story_type' AND ua.entity_value = a.story_type)
+                          OR (ua.entity_type = 'author' AND a.author IS NOT NULL AND ua.entity_value = a.author)
+                          OR (ua.entity_type = 'topic' AND ua.entity_value = ANY(a.topics))
+                      )
+                ), 0.0) AS entity_affinity_sum,
+                GREATEST(0.0, EXTRACT(EPOCH FROM (now() - a.published_at)) / 3600.0) AS age_hours,
+                COALESCE((a.ai_metadata->>'clickbait_penalty')::boolean, FALSE) AS clickbait_penalty
+            FROM broadsheet_articles a
+            JOIN broadsheet_feeds f ON f.id = a.feed_id
+            JOIN broadsheet_user_subscriptions us ON us.feed_id = a.feed_id AND us.user_id = $1
+            LEFT JOIN broadsheet_user_article_states uas ON uas.article_id = a.id AND uas.user_id = $1
+            LEFT JOIN broadsheet_story_clusters c ON c.id = a.cluster_id
+            WHERE us.is_muted = FALSE
+              AND uas.read_at IS NULL
+              AND a.published_at >= now() - interval '72 hours'
+        )
+        SELECT *,
+            (
+                3.0 * (max_pos_sim - 1.2 * max_neg_sim)
+                + 1.5 * tanh(entity_affinity_sum / 4.0)
+                + 0.45 * importance_score
+                - 0.06 * age_hours
+                - CASE WHEN clickbait_penalty THEN 2.5 ELSE 0.0 END
+            ) AS base_score
+        FROM scored
+        ORDER BY base_score DESC, published_at DESC
+        LIMIT 80
+        "#,
+    )
+    .bind(auth.user.id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut ranked: Vec<(f64, i32, ArticleSummaryDto)> = Vec::with_capacity(rows.len());
+    {
+        let mut rng = rand::thread_rng();
+        let mut seen_clusters: HashSet<Uuid> = HashSet::new();
+
+        for r in &rows {
+            let mut art = row_to_article_summary(r);
+            if let Some(cid) = art.cluster_id {
+                if !seen_clusters.insert(cid) {
+                    // Deduplicate same cluster in Today feed (siblings attached to lead card)
+                    continue;
+                }
+            }
+            let base_score: f64 = r.get("base_score");
+            let cluster_count: i32 = r.get("cluster_article_count");
+            let jitter: f64 = rng.gen_range(0.0..=0.35);
+            art.reason_badge = art
+                .topics
+                .first()
+                .map(|t| format!("{} • {}", art.story_type.replace('_', " "), t));
+            ranked.push((base_score + jitter, cluster_count, art));
+        }
+    }
+
+    ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let cluster_ids: Vec<Uuid> = ranked.iter().filter_map(|(_, _, a)| a.cluster_id).collect();
+    let cmap = load_cluster_siblings_map(&state.pool, &cluster_ids).await?;
+    let mut articles: Vec<(i32, ArticleSummaryDto)> = ranked
+        .into_iter()
+        .map(|(_, cc, mut a)| {
+            attach_cluster_siblings(std::slice::from_mut(&mut a), &cmap);
+            (cc, a)
+        })
+        .collect();
+
+    // Optional Gemma 4 Top-15 Re-Rank
+    let plain_list: Vec<ArticleSummaryDto> = articles.iter().map(|(_, a)| a.clone()).collect();
+    let mut reranked_by_llm = false;
+    if let Some(leads) = try_llm_rerank(&state, auth.user.id, &plain_list).await {
+        if !leads.is_empty() {
+            reranked_by_llm = true;
+            let badge_map: HashMap<Uuid, Option<String>> =
+                leads.iter().map(|l| (l.id, l.reason_badge.clone())).collect();
+            let lead_order: HashMap<Uuid, usize> = leads
+                .iter()
+                .enumerate()
+                .map(|(i, l)| (l.id, i))
+                .collect();
+
+            let mut promoted = Vec::new();
+            let mut rest = Vec::new();
+            for (cc, mut a) in articles {
+                if let Some(&idx) = lead_order.get(&a.id) {
+                    if let Some(Some(b)) = badge_map.get(&a.id) {
+                        a.reason_badge = Some(b.clone());
+                    }
+                    promoted.push((idx, cc, a));
+                } else {
+                    rest.push((cc, a));
+                }
+            }
+            promoted.sort_by_key(|(idx, _, _)| *idx);
+            articles = promoted
+                .into_iter()
+                .map(|(_, cc, a)| (cc, a))
+                .chain(rest)
+                .collect();
+        }
+    }
+
+    let blocks = compose_magazine_blocks(articles);
+
+    Ok(Json(TodayFeedResponse {
+        generated_at: Utc::now(),
+        reranked_by_llm,
+        blocks,
+    }))
+}
+
+/// Deterministic Magazine Layout Composer (Section 7.3)
+pub fn compose_magazine_blocks(mut pool: Vec<(i32, ArticleSummaryDto)>) -> Vec<MagazineBlockDto> {
+    let mut blocks = Vec::new();
+
+    while !pool.is_empty() {
+        let mut progressed = false;
+
+        // Block A: hero_full — 1 card requiring hero_visual_approved AND (importance_score >= 7 OR cluster.article_count >= 2)
+        // Also falls back to hero_image_eligible if no LLM-approved hero exists yet (offline GPU resilience)
+        let hero_idx = pool
+            .iter()
+            .position(|(cc, a)| a.hero_visual_approved && (a.importance_score >= 7 || *cc >= 2))
+            .or_else(|| {
+                pool.iter().position(|(cc, a)| {
+                    a.hero_image_eligible && a.image_url.is_some() && (a.importance_score >= 7 || *cc >= 2)
+                })
+            });
+
+        if let Some(idx) = hero_idx {
+            let (_, art) = pool.remove(idx);
+            blocks.push(MagazineBlockDto {
+                block_type: "hero_full".to_string(),
+                articles: vec![art],
+            });
+            progressed = true;
+        }
+
+        // Block B: grid_pair — 2 side-by-side cards requiring image_url IS NOT NULL (width >= 400)
+        let img_indices: Vec<usize> = pool
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, a))| a.image_url.is_some() && a.image_width.unwrap_or(400) >= 400)
+            .map(|(i, _)| i)
+            .take(2)
+            .collect();
+        if img_indices.len() == 2 {
+            let second = pool.remove(img_indices[1]).1;
+            let first = pool.remove(img_indices[0]).1;
+            blocks.push(MagazineBlockDto {
+                block_type: "grid_pair".to_string(),
+                articles: vec![first, second],
+            });
+            progressed = true;
+        }
+
+        // Block C: compact_list — up to 3 compact horizontal rows
+        if !pool.is_empty() {
+            let take_n = pool.len().min(3);
+            let compact: Vec<ArticleSummaryDto> = pool.drain(0..take_n).map(|(_, a)| a).collect();
+            blocks.push(MagazineBlockDto {
+                block_type: "compact_list".to_string(),
+                articles: compact,
+            });
+            progressed = true;
+        }
+
+        // Block D: editorial_highlight — 1 full-width tinted text-only card for high-scoring image-less articles
+        if let Some(idx) = pool.iter().position(|(_, a)| a.image_url.is_none()) {
+            let (_, art) = pool.remove(idx);
+            blocks.push(MagazineBlockDto {
+                block_type: "editorial_highlight".to_string(),
+                articles: vec![art],
+            });
+            progressed = true;
+        }
+
+        if !progressed {
+            let remaining: Vec<ArticleSummaryDto> = pool.drain(..).map(|(_, a)| a).collect();
+            if !remaining.is_empty() {
+                blocks.push(MagazineBlockDto {
+                    block_type: "compact_list".to_string(),
+                    articles: remaining,
+                });
+            }
+        }
+    }
+
+    blocks
+}

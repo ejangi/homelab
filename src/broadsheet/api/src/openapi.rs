@@ -1,0 +1,70 @@
+use utoipa::OpenApi;
+
+use crate::{articles, auth, composer, feeds, memory, models, sync};
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Broadsheet AI Editorial RSS API",
+        version = "1.0.0",
+        description = "Self-hosted multi-user AI editorial RSS & custom Playwright shim platform."
+    ),
+    paths(
+        auth::register_start,
+        auth::register_finish,
+        auth::login_start,
+        auth::login_finish,
+        auth::logout,
+        auth::me,
+        feeds::probe_feed,
+        feeds::list_feeds,
+        feeds::create_feed,
+        feeds::update_feed,
+        feeds::delete_feed,
+        feeds::trigger_feed_poll,
+        composer::feed_today,
+        articles::feed_chronological,
+        articles::feed_channel,
+        articles::list_topics,
+        articles::feed_topic,
+        articles::get_article,
+        articles::search_articles,
+        sync::delta_sync,
+        sync::ingest_sync_events,
+        memory::get_profile_memory,
+        memory::update_profile_dossier,
+    ),
+    components(schemas(
+        models::UserInfo,
+        models::AuthSuccessResponse,
+        auth::RegisterStartRequest,
+        auth::RegisterStartResponse,
+        auth::RegisterFinishRequest,
+        auth::LoginStartResponse,
+        auth::LoginFinishRequest,
+        models::LogoCandidate,
+        models::ProbeRequest,
+        models::ProbeResponse,
+        models::CreateFeedRequest,
+        models::UpdateFeedRequest,
+        models::FeedSubscriptionDto,
+        models::ClusterSiblingDto,
+        models::ArticleSummaryDto,
+        models::ArticleDetailDto,
+        models::MagazineBlockDto,
+        models::TodayFeedResponse,
+        models::PaginatedArticlesResponse,
+        models::SyncEventInput,
+        models::SyncEventsRequest,
+        models::SyncEventsResponse,
+        models::UserArticleStateDto,
+        models::SyncArticleDto,
+        models::DeltaSyncResponse,
+        models::AffinityDto,
+        models::TasteDossier,
+        models::ProfileMemoryResponse,
+        models::UpdateDossierRequest,
+        models::TopicSummaryDto,
+    ))
+)]
+pub struct ApiDoc;
