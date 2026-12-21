@@ -97,12 +97,12 @@ function createOfflineBrowserProxy(browser: Browser, snapshotUrl: string, html: 
   });
 }
 
-async function testLocal(shimId: string) {
+async function testLocal(shimId: string, fixtureOverride?: string) {
   const shim = getShimById(shimId);
   if (!shim) {
     throw new Error(`Unknown shim '${shimId}' in registry`);
   }
-  const dir = path.join(FIXTURES_ROOT, shimId);
+  const dir = path.join(FIXTURES_ROOT, fixtureOverride || shimId);
   const metaPath = path.join(dir, "meta.json");
   const htmlPath = path.join(dir, "list.html");
   if (!fs.existsSync(metaPath) || !fs.existsSync(htmlPath)) {
@@ -110,6 +110,14 @@ async function testLocal(shimId: string) {
   }
   const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as SnapshotMeta;
   const html = fs.readFileSync(htmlPath, "utf8");
+
+  // Intercept global fetch as well so fetchMode: "http" shims run 100% offline against the snapshot
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(html, {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    })) as typeof fetch;
 
   const browser = await launchBrowser();
   try {
@@ -120,9 +128,10 @@ async function testLocal(shimId: string) {
         {
           mode: "test-local",
           shimId,
+          fixture: fixtureOverride || shimId,
           url: meta.finalUrl || meta.url,
           itemCount: items.length,
-          sample: items.slice(0, 3),
+          sample: items.slice(0, 2),
         },
         null,
         2
@@ -132,6 +141,7 @@ async function testLocal(shimId: string) {
       process.exitCode = 1;
     }
   } finally {
+    globalThis.fetch = origFetch;
     await browser.close();
   }
 }
@@ -170,7 +180,7 @@ async function main() {
   if (cmd === "snapshot" && shimId && url) {
     await captureSnapshot(shimId, url);
   } else if (cmd === "test-local" && shimId) {
-    await testLocal(shimId);
+    await testLocal(shimId, url);
   } else if (cmd === "validate-live" && shimId && url) {
     await validateLive(shimId, url);
   } else {

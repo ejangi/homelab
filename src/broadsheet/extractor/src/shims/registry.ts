@@ -1,3 +1,4 @@
+import { EDITORIAL_SHIMS } from "./editorial-shims.js";
 import { jsArticleListShim } from "./js-news-shim.js";
 import { pumaMclarenShim } from "./puma-mclaren.js";
 import { theIconicShim } from "./theiconic-adidas-bags.js";
@@ -6,6 +7,7 @@ import type { SiteShim } from "./types.js";
 export const SHIMS: SiteShim[] = [
   pumaMclarenShim,
   theIconicShim,
+  ...EDITORIAL_SHIMS,
   jsArticleListShim,
 ];
 
