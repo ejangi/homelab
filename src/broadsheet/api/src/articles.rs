@@ -427,9 +427,13 @@ pub async fn get_article(
         attach_cluster_siblings(std::slice::from_mut(&mut summary), &cmap);
     }
 
+    let raw_html: Option<String> = row.get("content_html");
+    let proxied_html = raw_html
+        .map(|h| crate::media::rewrite_inline_images_to_proxy(&h, &state.config.session_secret));
+
     Ok(Json(ArticleDetailDto {
         summary,
-        content_html: row.get("content_html"),
+        content_html: proxied_html,
         content_text: row.get("content_text"),
         ai_status: row.get("ai_status"),
         ai_metadata: row.get("ai_metadata"),

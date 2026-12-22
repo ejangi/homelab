@@ -413,19 +413,9 @@ export const AddFeedModal: React.FC<Props> = ({ onClose, onSubscribed }) => {
               <div className="probe-result-card">
                 <div className="probe-result-banner">
                   <div className="probe-logo-badge">
-                    {probe.logo_candidate?.image_url ? (
-                      <img
-                        src={probe.logo_candidate.image_url}
-                        alt={probe.title}
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).style.display = "none";
-                        }}
-                      />
-                    ) : (
-                      <span className="probe-logo-monogram">
-                        {(probe.title || getDisplayHost(probe.site_url)).slice(0, 1).toUpperCase()}
-                      </span>
-                    )}
+                    <span className="probe-logo-monogram">
+                      {(probe.title || getDisplayHost(probe.site_url)).slice(0, 1).toUpperCase()}
+                    </span>
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="probe-result-title">{probe.title}</div>

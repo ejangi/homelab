@@ -182,6 +182,7 @@ async fn main() -> anyhow::Result<()> {
         Commands::Serve => {
             tokio::fs::create_dir_all(config.media_dir.join("logos")).await?;
             tokio::fs::create_dir_all(config.media_dir.join("thumbnails")).await?;
+            tokio::fs::create_dir_all(config.media_dir.join("proxy")).await?;
             tokio::fs::create_dir_all(&config.fastembed_cache_dir).await?;
 
             let state = build_state(config.clone(), pool)?;
@@ -219,6 +220,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/feed/topics", get(articles::list_topics))
                 .route("/feed/topics/{topic}", get(articles::feed_topic))
                 .route("/articles/{article_id}", get(articles::get_article))
+                .route("/media/proxy", get(media::proxy_inline_image))
                 .route("/search", get(articles::search_articles))
                 .route("/sync", get(sync::delta_sync))
                 .route("/sync/events", post(sync::ingest_sync_events))

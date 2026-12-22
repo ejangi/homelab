@@ -1,15 +1,27 @@
-use std::path::Path;
+use std::{
+    net::IpAddr,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
+use axum::{
+    extract::{Query, State},
+    http::{header, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::Utc;
 use fast_image_resize::{images::Image, Resizer};
 use image::{DynamicImage, GenericImageView, ImageFormat, Rgba, RgbaImage};
 use regex::Regex;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use tracing::{info, warn};
 use url::Url;
 use uuid::Uuid;
 
-use crate::models::LogoCandidate;
+use crate::{models::LogoCandidate, state::AppState};
 
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
@@ -498,8 +510,268 @@ pub async fn run_image_gc(pool: &PgPool, media_dir: &Path) -> anyhow::Result<usi
         deleted += 1;
     }
 
+    // Also prune cached on-demand inline proxy images older than 7 days
+    let proxy_dir = media_dir.join("proxy");
+    if let Ok(mut entries) = tokio::fs::read_dir(&proxy_dir).await {
+        let cutoff = SystemTime::now()
+            .checked_sub(Duration::from_secs(7 * 86_400))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            if let Ok(meta) = entry.metadata().await {
+                if let Ok(modified) = meta.modified() {
+                    if modified < cutoff {
+                        if tokio::fs::remove_file(entry.path()).await.is_ok() {
+                            deleted += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if deleted > 0 {
-        info!(deleted = deleted, "Daily image GC purged expired thumbnails");
+        info!(deleted = deleted, "Daily image GC purged expired thumbnails and proxy cache");
     }
     Ok(deleted)
+}
+
+/// RFC 2104 HMAC-SHA256 using the existing `sha2` crate (no extra dependencies).
+fn hmac_sha256_hex(secret: &str, message: &str) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let key_bytes = secret.as_bytes();
+    let mut key_block = [0u8; BLOCK_SIZE];
+    if key_bytes.len() > BLOCK_SIZE {
+        let hashed = Sha256::digest(key_bytes);
+        key_block[..hashed.len()].copy_from_slice(&hashed);
+    } else {
+        key_block[..key_bytes.len()].copy_from_slice(key_bytes);
+    }
+
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message.as_bytes());
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    let mac = outer.finalize();
+    // 128-bit truncated hex MAC (32 chars)
+    hex::encode(&mac[..16])
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub fn build_proxy_image_path(secret: &str, raw_url: &str) -> String {
+    let encoded = URL_SAFE_NO_PAD.encode(raw_url.as_bytes());
+    let sig = hmac_sha256_hex(secret, raw_url);
+    format!("/news/api/v1/media/proxy?u={}&sig={}", encoded, sig)
+}
+
+/// Rewrites external `<img src="https://...">` URLs inside article `content_html`
+/// to HMAC-signed same-origin `/news/api/v1/media/proxy` URLs so the browser never
+/// makes direct requests to third-party publisher image CDNs.
+pub fn rewrite_inline_images_to_proxy(html: &str, secret: &str) -> String {
+    let img_re = Regex::new(
+        r#"(?i)(<img\b[^>]*?\bsrc\s*=\s*)(?:"(https?://[^"]+)"|'(https?://[^']+)')"#,
+    )
+    .expect("valid img src regex");
+    img_re
+        .replace_all(html, |caps: &regex::Captures| {
+            let prefix = &caps[1];
+            let url = caps
+                .get(2)
+                .or_else(|| caps.get(3))
+                .map(|m| m.as_str())
+                .unwrap_or("");
+            let decoded_url = url.replace("&amp;", "&");
+            let proxied = build_proxy_image_path(secret, &decoded_url);
+            format!("{}\"{}\"", prefix, proxied)
+        })
+        .into_owned()
+}
+
+fn is_disallowed_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64) // CGNAT 100.64.0.0/10
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_multicast()
+                || v6.is_unspecified()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProxyImageQuery {
+    pub u: String,
+    pub sig: String,
+}
+
+/// On-demand, HMAC-signed inline image proxy with SSRF protection, tracking-pixel rejection,
+/// and 7-day local disk cache under `/data/media/proxy/`.
+pub async fn proxy_inline_image(
+    State(state): State<AppState>,
+    Query(q): Query<ProxyImageQuery>,
+) -> Response {
+    let raw_bytes = match URL_SAFE_NO_PAD.decode(q.u.as_bytes()) {
+        Ok(b) => b,
+        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let target_url = match String::from_utf8(raw_bytes) {
+        Ok(s) => s,
+        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+    };
+
+    let expected_sig = hmac_sha256_hex(&state.config.session_secret, &target_url);
+    if !constant_time_eq(q.sig.as_bytes(), expected_sig.as_bytes()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+
+    let parsed = match Url::parse(&target_url) {
+        Ok(u) if u.scheme() == "http" || u.scheme() == "https" => u,
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let host = match parsed.host_str() {
+        Some(h) if !h.is_empty() => h,
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let port = parsed.port_or_known_default().unwrap_or(443);
+
+    // SSRF guard: resolve host and reject private/loopback/link-local addresses
+    match tokio::net::lookup_host((host, port)).await {
+        Ok(addrs) => {
+            let mut any = false;
+            for addr in addrs {
+                any = true;
+                if is_disallowed_ip(addr.ip()) {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+            }
+            if !any {
+                return StatusCode::BAD_GATEWAY.into_response();
+            }
+        }
+        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+    }
+
+    let cache_key = hex::encode(Sha256::digest(target_url.as_bytes()));
+    let proxy_dir = state.config.media_dir.join("proxy");
+    let data_path = proxy_dir.join(format!("{}.bin", cache_key));
+    let ct_path = proxy_dir.join(format!("{}.ct", cache_key));
+
+    // Serve from local disk cache if present
+    if let (Ok(bytes), Ok(ct)) = (
+        tokio::fs::read(&data_path).await,
+        tokio::fs::read_to_string(&ct_path).await,
+    ) {
+        let ct_trimmed = ct.trim();
+        let mut resp = bytes.into_response();
+        if let Ok(hv) = HeaderValue::from_str(ct_trimmed) {
+            resp.headers_mut().insert(header::CONTENT_TYPE, hv);
+        }
+        resp.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=604800, immutable"),
+        );
+        resp.headers_mut().insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        return resp;
+    }
+
+    // Fetch upstream on demand (no cookies, no referrer, 10s timeout)
+    let upstream = match state
+        .http
+        .get(&target_url)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+
+    if let Some(len) = upstream.content_length() {
+        if len as usize > MAX_IMAGE_BYTES {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        }
+    }
+
+    let raw_ct = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+
+    // Allow raster images only (block HTML, JS, and SVG)
+    let allowed_ct = match raw_ct.as_str() {
+        "image/jpeg" | "image/jpg" => "image/jpeg",
+        "image/png" => "image/png",
+        "image/webp" => "image/webp",
+        "image/gif" => "image/gif",
+        "image/avif" => "image/avif",
+        _ => return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
+    };
+
+    let bytes = match upstream.bytes().await {
+        Ok(b) if !b.is_empty() && b.len() <= MAX_IMAGE_BYTES => b,
+        _ => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+
+    // Reject tiny tracking pixels (< 20x20)
+    if let Ok(dims) = imagesize::blob_size(&bytes) {
+        if dims.width < 20 || dims.height < 20 {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
+
+    let _ = tokio::fs::create_dir_all(&proxy_dir).await;
+    let _ = tokio::fs::write(&data_path, &bytes).await;
+    let _ = tokio::fs::write(&ct_path, allowed_ct.as_bytes()).await;
+
+    let mut resp = bytes.to_vec().into_response();
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(allowed_ct));
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=604800, immutable"),
+    );
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    resp
 }

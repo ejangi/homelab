@@ -130,7 +130,7 @@ const READER_PURIFY_CONFIG = {
     "rowspan",
   ],
   ALLOW_DATA_ATTR: false,
-  ALLOWED_URI_REGEXP: /^https?:\/\//i,
+  ALLOWED_URI_REGEXP: /^(?:https?:\/\/|\/news\/)/i,
 };
 
 /**
@@ -165,7 +165,11 @@ function prepareReaderHtml(html: string, hasHeroHeader: boolean): string {
     for (const img of Array.from(doc.body.querySelectorAll("img"))) {
       const src = img.getAttribute("src") || "";
       const alt = img.getAttribute("alt") || "";
-      if (!/^https?:\/\//i.test(src) || BADGE_IMG_RE.test(src) || BADGE_IMG_RE.test(alt)) {
+      if (
+        !/^(?:https?:\/\/|\/news\/)/i.test(src) ||
+        BADGE_IMG_RE.test(src) ||
+        BADGE_IMG_RE.test(alt)
+      ) {
         img.remove();
       } else {
         img.setAttribute("referrerpolicy", "no-referrer");
