@@ -170,6 +170,7 @@ export const App: React.FC = () => {
   const [selectedTopic, setSelectedTopic] = useState<string | null>(initialRoute.topic);
   const [topicArticles, setTopicArticles] = useState<ArticleSummaryDto[]>([]);
   const [topicAffinities, setTopicAffinities] = useState<Record<string, number>>({});
+  const [feedAffinities, setFeedAffinities] = useState<Record<string, number>>({});
   const [topicFilter, setTopicFilter] = useState("");
   const [topicSort, setTopicSort] = useState<"unread" | "boosted" | "alpha">("unread");
   const [searchQuery, setSearchQuery] = useState(initialRoute.searchQuery);
@@ -286,8 +287,18 @@ export const App: React.FC = () => {
         const data = await api.feedChronological(unreadOnly);
         setChronoArticles(data.articles);
       } else if (tab === "channels") {
-        const list = await api.listFeeds();
+        const [list, mem] = await Promise.all([
+          api.listFeeds(),
+          api.getMemory().catch(() => null),
+        ]);
         setFeeds(list);
+        if (mem) {
+          const fMap: Record<string, number> = {};
+          for (const a of mem.affinities) {
+            if (a.entity_type === "feed") fMap[a.entity_value] = a.score;
+          }
+          setFeedAffinities(fMap);
+        }
         if (selectedChannelId) {
           const found = list.find((f) => f.feed_id === selectedChannelId) || null;
           setSelectedChannel(found);
@@ -829,65 +840,111 @@ export const App: React.FC = () => {
               <div className="empty-state">No subscribed channels yet.</div>
             ) : (
               <div className="channels-grid">
-                {feeds.map((f) => (
-                  <div key={f.feed_id} className="channel-card">
-                    <div
-                      className="channel-banner"
-                      style={{ background: f.brand_color_hex || "var(--brand-fallback)", cursor: "pointer" }}
-                      onClick={() => navigate("channels", { channelId: f.feed_id })}
-                    >
-                      <PublisherMark
-                        title={f.custom_title || f.title}
-                        logoUrl={f.logo_url}
-                        logoFormat={f.logo_format}
-                        onDark
-                      />
-                      <span className="badge badge-dark">{f.unread_count}</span>
-                    </div>
-                    <div className="channel-body">
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <span className="badge">{f.status}</span>
-                        {f.shim_id && <span className="badge">shim:{f.shim_id}</span>}
-                        {f.folder && <span className="badge">{f.folder}</span>}
+                {feeds.map((f) => {
+                  const feedScore = feedAffinities[f.feed_id] ?? 0;
+                  const boostFeed = (delta: number) => {
+                    setFeedAffinities((prev) => ({
+                      ...prev,
+                      [f.feed_id]: (prev[f.feed_id] ?? 0) + delta,
+                    }));
+                    api.adjustAffinity("feed", f.feed_id, delta).catch(() => {});
+                  };
+                  const feedTitle = f.custom_title || f.title;
+                  return (
+                    <div key={f.feed_id} className="channel-card">
+                      <div
+                        className="channel-banner"
+                        style={{ background: f.brand_color_hex || "var(--brand-fallback)", cursor: "pointer" }}
+                        onClick={() => navigate("channels", { channelId: f.feed_id })}
+                      >
+                        <PublisherMark
+                          title={feedTitle}
+                          logoUrl={f.logo_url}
+                          logoFormat={f.logo_format}
+                          onDark
+                        />
+                        <span className="badge badge-dark">{f.unread_count}</span>
                       </div>
-                      {f.description && (
-                        <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", margin: 0 }}>
-                          {f.description.slice(0, 110)}
-                        </p>
-                      )}
-                      <div className="channel-actions">
-                        <button
-                          className="btn"
-                          onClick={async () => {
-                            await api.pollFeed(f.feed_id);
-                            loadCurrentView().catch(() => {});
-                          }}
-                        >
-                          <RefreshCw size={13} /> Poll
-                        </button>
-                        <button
-                          className="btn"
-                          onClick={async () => {
-                            await api.updateFeed(f.feed_id, { is_muted: !f.is_muted });
-                            loadCurrentView().catch(() => {});
-                          }}
-                        >
-                          {f.is_muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                          {f.is_muted ? "Muted" : "Active"}
-                        </button>
-                        <button
-                          className="btn"
-                          onClick={async () => {
-                            await api.deleteFeed(f.feed_id);
-                            loadCurrentView().catch(() => {});
-                          }}
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                      <div className="channel-body">
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          <span className="badge">{f.status}</span>
+                          {f.shim_id && <span className="badge">shim:{f.shim_id}</span>}
+                          {f.folder && <span className="badge">{f.folder}</span>}
+                          {feedScore !== 0 && (
+                            <span
+                              className="topic-score-pill"
+                              style={{
+                                color: feedScore > 0 ? "var(--positive)" : "var(--negative)",
+                                background: feedScore > 0 ? "var(--positive-soft)" : "var(--negative-soft)",
+                              }}
+                            >
+                              {feedScore > 0 ? `+${feedScore.toFixed(1)}` : feedScore.toFixed(1)}
+                            </span>
+                          )}
+                        </div>
+                        {f.description && (
+                          <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", margin: 0 }}>
+                            {f.description.slice(0, 110)}
+                          </p>
+                        )}
+                        <div className="channel-actions">
+                          <FeedbackButtons
+                            variant="surface"
+                            size={14}
+                            value={feedScore}
+                            upTitle={`Prioritise ${feedTitle} in Today`}
+                            downTitle={`Show less ${feedTitle} in Today`}
+                            onThumbsUp={() => boostFeed(2)}
+                            onThumbsDown={() => boostFeed(-2)}
+                          />
+                          <div className="channel-actions-right">
+                            <button
+                              type="button"
+                              className="btn channel-action-btn"
+                              title={`Poll ${feedTitle} now`}
+                              onClick={async () => {
+                                await api.pollFeed(f.feed_id);
+                                loadCurrentView().catch(() => {});
+                              }}
+                            >
+                              <RefreshCw size={13} /> Poll
+                            </button>
+                            <button
+                              type="button"
+                              className="btn channel-action-btn"
+                              title={f.is_muted ? `Unmute ${feedTitle}` : `Mute ${feedTitle}`}
+                              onClick={async () => {
+                                await api.updateFeed(f.feed_id, { is_muted: !f.is_muted });
+                                loadCurrentView().catch(() => {});
+                              }}
+                            >
+                              {f.is_muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                              {f.is_muted ? "Muted" : "Active"}
+                            </button>
+                            <button
+                              type="button"
+                              className="action-btn action-btn-surface"
+                              title={`Unsubscribe from ${feedTitle}`}
+                              onClick={async () => {
+                                if (
+                                  !window.confirm(
+                                    `Unsubscribe from "${feedTitle}"? You can re-add it later from Add Feed.`
+                                  )
+                                ) {
+                                  return;
+                                }
+                                await api.deleteFeed(f.feed_id);
+                                loadCurrentView().catch(() => {});
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </>
@@ -896,9 +953,33 @@ export const App: React.FC = () => {
         {tab === "channels" && selectedChannel && (
           <>
             <div className="section-header">
-              <h1 className="section-title">
-                {selectedChannel.custom_title || selectedChannel.title}
-              </h1>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <h1 className="section-title">
+                  {selectedChannel.custom_title || selectedChannel.title}
+                </h1>
+                {(() => {
+                  const feedScore = feedAffinities[selectedChannel.feed_id] ?? 0;
+                  const feedTitle = selectedChannel.custom_title || selectedChannel.title;
+                  const boostFeed = (delta: number) => {
+                    setFeedAffinities((prev) => ({
+                      ...prev,
+                      [selectedChannel.feed_id]: (prev[selectedChannel.feed_id] ?? 0) + delta,
+                    }));
+                    api.adjustAffinity("feed", selectedChannel.feed_id, delta).catch(() => {});
+                  };
+                  return (
+                    <FeedbackButtons
+                      variant="surface"
+                      size={16}
+                      value={feedScore}
+                      upTitle={`Prioritise ${feedTitle} in Today`}
+                      downTitle={`Show less ${feedTitle} in Today`}
+                      onThumbsUp={() => boostFeed(2)}
+                      onThumbsDown={() => boostFeed(-2)}
+                    />
+                  );
+                })()}
+              </div>
               <button className="btn" onClick={() => navigate("channels")}>
                 All Channels
               </button>

@@ -571,7 +571,7 @@ button {
 
 .channels-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 16px;
 }
 
@@ -603,9 +603,24 @@ button {
 
 .channel-actions {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
   flex-wrap: wrap;
+}
+
+.channel-actions-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.channel-action-btn {
+  padding: 6px 10px;
+  font-size: 0.8rem;
 }
 
 /* Modal / Reader */
