@@ -560,9 +560,11 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
             .items
             .into_iter()
             .map(|item| {
+                let now = Utc::now();
                 let published_at = DateTime::parse_from_rfc3339(&item.published_at)
                     .map(|d| d.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now());
+                    .unwrap_or(now)
+                    .min(now);
                 NormalizedFeedEntry {
                     guid: item.guid,
                     canonical_url: item.canonical_url,
@@ -649,10 +651,12 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or_else(|| link.clone());
                 let author = entry.authors.first().map(|a| a.name.clone());
+                let now = Utc::now();
                 let published_at = entry
                     .published
                     .or(entry.updated)
-                    .unwrap_or_else(Utc::now);
+                    .unwrap_or(now)
+                    .min(now);
                 let summary_raw = entry
                     .summary
                     .map(|s| s.content)

@@ -41,16 +41,24 @@ function dedupeDoubledTitle(text: string): string {
   return trimmed;
 }
 
+function clampToNow(d: Date): string {
+  const now = new Date();
+  if (Number.isNaN(d.valueOf()) || d.getTime() > now.getTime()) {
+    return now.toISOString();
+  }
+  return d.toISOString();
+}
+
 function inferDateFromUrlOrText(url: string, text: string): string {
   // Check YYYY/MM/DD or YYYY-MM-DD in URL
   const ymd = url.match(/\/(202\d)[/-](0[1-9]|1[0-2])[/-](0[1-9]|[12]\d|3[01])\b/);
   if (ymd) {
-    return new Date(`${ymd[1]}-${ymd[2]}-${ymd[3]}T00:00:00Z`).toISOString();
+    return clampToNow(new Date(`${ymd[1]}-${ymd[2]}-${ymd[3]}T00:00:00Z`));
   }
   // Check YYYY/MM in URL (e.g. HBR)
   const ym = url.match(/\/(202\d)\/(0[1-9]|1[0-2])\//);
   if (ym) {
-    return new Date(`${ym[1]}-${ym[2]}-01T00:00:00Z`).toISOString();
+    return clampToNow(new Date(`${ym[1]}-${ym[2]}-01T00:00:00Z`));
   }
   // Check "21 Dec" prefix (e.g. Brisbane Bullets)
   const dMon = text.match(/^(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i);
@@ -61,7 +69,7 @@ function inferDateFromUrlOrText(url: string, text: string): string {
       if (candidate.getTime() > now.getTime() + 86_400_000) {
         candidate.setUTCFullYear(now.getUTCFullYear() - 1);
       }
-      return candidate.toISOString();
+      return clampToNow(candidate);
     }
   }
   return new Date().toISOString();
@@ -181,7 +189,7 @@ export function extractLinkListFromHtml(
       const dt = timeEl?.getAttribute("datetime");
       if (dt) {
         const d = new Date(dt);
-        if (!Number.isNaN(d.valueOf())) return d.toISOString();
+        if (!Number.isNaN(d.valueOf())) return clampToNow(d);
       }
       return inferDateFromUrlOrText(canonicalUrl, rawTitle);
     })();
@@ -303,10 +311,7 @@ export function createNextDataShim(config: NextDataShimConfig): SiteShim {
             if (!seen.has(canonicalUrl)) {
               seen.add(canonicalUrl);
               const rawDate = String(obj.date || obj.publishedAt || obj.timestamp || "");
-              const parsedDate = rawDate ? new Date(rawDate) : new Date();
-              const publishedAt = Number.isNaN(parsedDate.valueOf())
-                ? new Date().toISOString()
-                : parsedDate.toISOString();
+              const publishedAt = rawDate ? clampToNow(new Date(rawDate)) : new Date().toISOString();
               const feat = obj.featuredImage as Record<string, unknown> | undefined;
               const imgUrl =
                 typeof feat?.url === "string"
