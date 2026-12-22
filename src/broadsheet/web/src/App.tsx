@@ -631,6 +631,12 @@ export const App: React.FC = () => {
               <Sparkles size={15} /> Today
             </button>
             <button
+              className={`nav-tab ${tab === "chronological" ? "active" : ""}`}
+              onClick={() => navigate("chronological")}
+            >
+              <Clock size={15} /> Chronological
+            </button>
+            <button
               className={`nav-tab ${tab === "topics" ? "active" : ""}`}
               onClick={() => navigate("topics", { topic: null })}
             >
@@ -641,12 +647,6 @@ export const App: React.FC = () => {
               onClick={() => navigate("channels")}
             >
               <Newspaper size={15} /> Channels
-            </button>
-            <button
-              className={`nav-tab ${tab === "chronological" ? "active" : ""}`}
-              onClick={() => navigate("chronological")}
-            >
-              <Clock size={15} /> Chronological
             </button>
           </nav>
 

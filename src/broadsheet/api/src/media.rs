@@ -302,8 +302,14 @@ pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
                 attr.value().to_string()
             };
 
+            let out_name = match name_lower.as_str() {
+                "viewbox" => "viewBox",
+                "preserveaspectratio" => "preserveAspectRatio",
+                _ => name,
+            };
+
             out.push(' ');
-            out.push_str(name);
+            out.push_str(out_name);
             out.push_str("=\"");
             out.push_str(&escape_xml_attr(&val));
             out.push('"');
