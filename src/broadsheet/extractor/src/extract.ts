@@ -129,6 +129,32 @@ function collectJsonLdInfo(document: Document, baseUrl: string): {
   return { isAccessibleForFreeFalse, images, author, publishedAt };
 }
 
+const PLACEHOLDER_IMG_RE =
+  /(?:image[-_]?fallback|placeholder[-_.]|\/placeholder\/|skeleton|loading[-_]?img|blank\.gif|spacer\.gif|default[-_]?thumb)/i;
+
+function isPlaceholderImg(src: string | null | undefined, cls?: string | null): boolean {
+  if (!src) return false;
+  const trimmed = src.trim();
+  if (trimmed.startsWith("data:image/svg+xml") || trimmed.startsWith("data:image/gif")) {
+    return true;
+  }
+  if (PLACEHOLDER_IMG_RE.test(trimmed)) return true;
+  if (cls && /\bfallback\b|\bplaceholder\b/i.test(cls) && /\.svg(?:\?|$)/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+function stripPlaceholderImages(doc: Document) {
+  for (const img of Array.from(doc.querySelectorAll("img"))) {
+    const src = img.getAttribute("src") || "";
+    const cls = img.getAttribute("class") || "";
+    if (isPlaceholderImg(src, cls)) {
+      img.remove();
+    }
+  }
+}
+
 function collectImageCandidates(
   document: Document,
   contentHtml: string,
@@ -137,7 +163,7 @@ function collectImageCandidates(
 ): string[] {
   const ordered: string[] = [];
   const push = (url: string | null) => {
-    if (url && !ordered.includes(url)) ordered.push(url);
+    if (url && !isPlaceholderImg(url) && !ordered.includes(url)) ordered.push(url);
   };
 
   // Tier 1: Page Metadata
@@ -158,11 +184,21 @@ function collectImageCandidates(
     const { document: bodyDoc } = parseHTML(`<div id="root">${contentHtml}</div>`);
     for (const pic of Array.from(bodyDoc.querySelectorAll("picture"))) {
       for (const source of Array.from(pic.querySelectorAll("source"))) {
-        push(pickBestFromSrcset(source.getAttribute("srcset"), baseUrl));
+        push(
+          pickBestFromSrcset(
+            source.getAttribute("srcset") || source.getAttribute("srcSet"),
+            baseUrl
+          )
+        );
       }
     }
     for (const img of Array.from(bodyDoc.querySelectorAll("img"))) {
-      push(pickBestFromSrcset(img.getAttribute("srcset"), baseUrl));
+      push(
+        pickBestFromSrcset(
+          img.getAttribute("srcset") || img.getAttribute("srcSet"),
+          baseUrl
+        )
+      );
       push(resolveUrl(img.getAttribute("data-src") || img.getAttribute("src"), baseUrl));
     }
   }
@@ -221,6 +257,11 @@ const JUNK_SELECTORS = [
   ".right-off-canvas-menu",
   ".mobile-nav",
   ".mobile-menu",
+  "[id*='carousel' i]",
+  "[id*='partner-grid' i]",
+  "[id*='latest-from' i]",
+  "[id*='two-cards' i]",
+  "[id*='related-articles' i]",
 ].join(", ");
 
 function attachComputedStyleShim(doc: Document) {
@@ -283,16 +324,25 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
       }
     } else if (tag === "img") {
       const rawSrc =
-        pickBestFromSrcset(el.getAttribute("srcset"), baseUrl) ||
+        pickBestFromSrcset(
+          el.getAttribute("srcset") || el.getAttribute("srcSet"),
+          baseUrl
+        ) ||
         resolveUrl(el.getAttribute("data-src") || el.getAttribute("src"), baseUrl);
       const alt = el.getAttribute("alt") || "";
-      if (!rawSrc || BADGE_IMG_RE.test(rawSrc) || BADGE_IMG_RE.test(alt)) {
+      if (
+        !rawSrc ||
+        isPlaceholderImg(rawSrc, el.getAttribute("class")) ||
+        BADGE_IMG_RE.test(rawSrc) ||
+        BADGE_IMG_RE.test(alt)
+      ) {
         el.remove();
         continue;
       }
       el.setAttribute("src", rawSrc);
       el.setAttribute("referrerpolicy", "no-referrer");
       el.removeAttribute("srcset");
+      el.removeAttribute("srcSet");
       el.removeAttribute("data-src");
       el.setAttribute("loading", "lazy");
     }
@@ -303,6 +353,7 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
         name === "style" ||
         name === "class" ||
         name === "id" ||
+        name === "srcset" ||
         name.startsWith("data-") ||
         name.startsWith("on")
       ) {
@@ -449,6 +500,7 @@ export function extractFromHtml(
     for (const el of Array.from(defDoc.querySelectorAll(JUNK_SELECTORS))) {
       el.remove();
     }
+    stripPlaceholderImages(defDoc as unknown as Document);
     attachComputedStyleShim(defDoc as unknown as Document);
     const DefuddleCtor = (
       Defuddle as unknown as {
@@ -495,6 +547,7 @@ export function extractFromHtml(
       for (const el of Array.from(cloned.querySelectorAll(JUNK_SELECTORS))) {
         el.remove();
       }
+      stripPlaceholderImages(cloned as unknown as Document);
       const reader = new Readability(cloned as unknown as Document);
       const article = reader.parse();
       if (article?.content) {
@@ -521,6 +574,7 @@ export function extractFromHtml(
     for (const el of Array.from(cleanDoc.querySelectorAll(`${JUNK_SELECTORS}, header`))) {
       el.remove();
     }
+    stripPlaceholderImages(cleanDoc as unknown as Document);
     const container =
       cleanDoc.querySelector(
         '[itemprop="articleBody"], #article-body, .article-body, .article-content, .story-body, .entry-content, .post-content, article, main'
