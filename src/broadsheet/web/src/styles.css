@@ -2079,6 +2079,10 @@ button {
 }
 
 @media (max-width: 768px) {
+  .topbar {
+    position: static;
+  }
+
   .topbar .nav-tabs,
   .topbar .topbar-actions {
     display: none;
@@ -2088,8 +2092,12 @@ button {
     padding: 10px 16px;
   }
 
+  .new-items-pill-wrap {
+    top: calc(12px + env(safe-area-inset-top, 0px));
+  }
+
   .main-container {
-    padding: 16px 14px calc(98px + env(safe-area-inset-bottom, 0px));
+    padding: 16px 14px calc(86px + max(10px, calc(env(safe-area-inset-bottom, 0px) - 16px)));
   }
 
   .section-header {
@@ -2109,7 +2117,7 @@ button {
     position: fixed;
     left: 12px;
     right: 12px;
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    bottom: max(10px, calc(env(safe-area-inset-bottom, 0px) - 16px));
     z-index: 45;
     padding: 6px;
     border-radius: 30px;
@@ -2174,7 +2182,7 @@ button {
     position: fixed;
     left: 12px;
     right: 12px;
-    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(74px + max(10px, calc(env(safe-area-inset-bottom, 0px) - 16px)));
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 22px;
