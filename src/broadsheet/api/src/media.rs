@@ -210,8 +210,35 @@ pub async fn process_feature_image_candidates(
     None
 }
 
-/// Sanitize and normalize an inline SVG logo to use `currentColor` and strip scripts/background rects.
+pub fn is_multicolor_svg(raw_svg: &str) -> bool {
+    let re = Regex::new(r#"(?i)fill\s*[:=]\s*['"]?(#[0-9a-f]{3,8}|rgb\([^)]+\)|[a-z]+)"#)
+        .expect("valid fill color regex");
+    let mut fg_colors = std::collections::HashSet::new();
+    for cap in re.captures_iter(raw_svg) {
+        let c = cap[1].trim().to_lowercase();
+        if matches!(
+            c.as_str(),
+            "none" | "transparent" | "currentcolor" | "inherit" | "#fff" | "#ffffff" | "white"
+        ) {
+            continue;
+        }
+        fg_colors.insert(c);
+        if fg_colors.len() >= 2 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Sanitize and normalize an inline SVG logo to monochrome `#ffffff` and strip scripts/background rects.
 pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
+    normalize_svg_markup_with_mode(raw_svg, true)
+}
+
+pub fn normalize_svg_markup_with_mode(
+    raw_svg: &str,
+    force_monochrome: bool,
+) -> anyhow::Result<String> {
     let doc = roxmltree::Document::parse(raw_svg)
         .map_err(|e| anyhow::anyhow!("Invalid SVG XML: {}", e))?;
     let root = doc.root_element();
@@ -243,6 +270,7 @@ pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
         node: roxmltree::Node,
         out: &mut String,
         viewbox_dims: Option<(f64, f64)>,
+        force_monochrome: bool,
     ) {
         if node.is_text() {
             if let Some(t) = node.text() {
@@ -291,20 +319,20 @@ pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
             if name_lower == "xmlns" {
                 has_xmlns = true;
             }
-            let val = if name_lower == "fill" {
+            let val = if force_monochrome && name_lower == "fill" {
                 has_fill = true;
                 if attr.value().eq_ignore_ascii_case("none") {
                     "none".to_string()
                 } else {
                     "#ffffff".to_string()
                 }
-            } else if name_lower == "stroke" {
+            } else if force_monochrome && name_lower == "stroke" {
                 if attr.value().eq_ignore_ascii_case("none") {
                     "none".to_string()
                 } else {
                     "#ffffff".to_string()
                 }
-            } else if name_lower == "style" {
+            } else if force_monochrome && name_lower == "style" {
                 // Rewrite fill/stroke inside inline style
                 let fill_re = Regex::new(r"(?i)fill\s*:\s*(?!none\b)[^;]+").unwrap();
                 let stroke_re = Regex::new(r"(?i)stroke\s*:\s*(?!none\b)[^;]+").unwrap();
@@ -331,7 +359,7 @@ pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
             if !has_xmlns {
                 out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
             }
-            if !has_fill {
+            if force_monochrome && !has_fill {
                 out.push_str(" fill=\"#ffffff\"");
             }
         }
@@ -342,7 +370,7 @@ pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
         }
         out.push('>');
         for child in node.children() {
-            write_node(child, out, viewbox_dims);
+            write_node(child, out, viewbox_dims, force_monochrome);
         }
         out.push_str("</");
         out.push_str(tag);
@@ -350,7 +378,7 @@ pub fn normalize_svg_markup(raw_svg: &str) -> anyhow::Result<String> {
     }
 
     let mut out = String::new();
-    write_node(root, &mut out, viewbox_dims);
+    write_node(root, &mut out, viewbox_dims, force_monochrome);
     Ok(out)
 }
 
@@ -365,13 +393,15 @@ pub async fn normalize_and_save_logo(
 
     if candidate.kind == "inline_svg" {
         if let Some(svg) = &candidate.svg_markup {
-            if let Ok(clean) = normalize_svg_markup(svg) {
+            let multicolor = is_multicolor_svg(svg);
+            if let Ok(clean) = normalize_svg_markup_with_mode(svg, !multicolor) {
                 let rel = format!("logos/{}.svg", feed_id);
                 if tokio::fs::write(media_dir.join(&rel), clean.as_bytes())
                     .await
                     .is_ok()
                 {
-                    return (Some(rel), "svg_current_color".to_string());
+                    let fmt = if multicolor { "svg_color" } else { "svg_current_color" };
+                    return (Some(rel), fmt.to_string());
                 }
             }
         }
@@ -389,13 +419,15 @@ pub async fn normalize_and_save_logo(
                 if let Ok(bytes) = resp.bytes().await {
                     if content_type.contains("svg") || url.to_lowercase().ends_with(".svg") {
                         if let Ok(svg_str) = std::str::from_utf8(&bytes) {
-                            if let Ok(clean) = normalize_svg_markup(svg_str) {
+                            let multicolor = is_multicolor_svg(svg_str);
+                            if let Ok(clean) = normalize_svg_markup_with_mode(svg_str, !multicolor) {
                                 let rel = format!("logos/{}.svg", feed_id);
                                 if tokio::fs::write(media_dir.join(&rel), clean.as_bytes())
                                     .await
                                     .is_ok()
                                 {
-                                    return (Some(rel), "svg_current_color".to_string());
+                                    let fmt = if multicolor { "svg_color" } else { "svg_current_color" };
+                                    return (Some(rel), fmt.to_string());
                                 }
                             }
                         }

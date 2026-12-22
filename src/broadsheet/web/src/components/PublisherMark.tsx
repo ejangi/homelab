@@ -20,8 +20,13 @@ export const PublisherMark: React.FC<Props> = ({
   }, [logoUrl]);
 
   const showImage = Boolean(logoUrl && logoFormat !== "wordmark_only" && !imgFailed);
+  const isMono = logoFormat === "svg_current_color";
   return (
-    <span className={`publisher-mark ${onDark ? "on-dark" : "on-light"}`}>
+    <span
+      className={`publisher-mark ${onDark ? "on-dark" : "on-light"} ${
+        isMono ? "is-mono" : "is-color"
+      }`}
+    >
       {showImage ? (
         <img
           src={logoUrl!}

@@ -590,15 +590,15 @@ button {
   object-fit: contain;
 }
 
-.publisher-mark.on-light img {
+.publisher-mark.is-mono.on-light img {
   filter: brightness(0);
 }
 
-:root[data-theme="dark"] .publisher-mark.on-light img {
+:root[data-theme="dark"] .publisher-mark.is-mono.on-light img {
   filter: brightness(0) invert(1);
 }
 
-.publisher-mark.on-dark img {
+.publisher-mark.is-mono.on-dark img {
   filter: brightness(0) invert(1);
 }
 
