@@ -309,10 +309,14 @@ export const api = {
     if (cursor) params.set("cursor", cursor);
     return apiFetch<PaginatedArticlesResponse>(`/feed/chronological?${params}`);
   },
-  feedChannel: (feedId: string, unreadOnly = false) =>
-    apiFetch<PaginatedArticlesResponse>(
-      `/feed/channels/${feedId}?unread_only=${unreadOnly}`
-    ),
+  feedChannel: (feedId: string, unreadOnly = false, cursor?: string) => {
+    const params = new URLSearchParams();
+    if (unreadOnly) params.set("unread_only", "true");
+    if (cursor) params.set("cursor", cursor);
+    return apiFetch<PaginatedArticlesResponse>(
+      `/feed/channels/${feedId}?${params}`
+    );
+  },
   listTopics: () => apiFetch<TopicSummaryDto[]>("/feed/topics"),
   feedTopic: (topic: string) =>
     apiFetch<PaginatedArticlesResponse>(`/feed/topics/${encodeURIComponent(topic)}`),

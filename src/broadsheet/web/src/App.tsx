@@ -298,6 +298,10 @@ export const App: React.FC = () => {
   );
   const [selectedChannel, setSelectedChannel] = useState<FeedSubscriptionDto | null>(null);
   const [channelArticles, setChannelArticles] = useState<ArticleSummaryDto[]>([]);
+  const [channelNextCursor, setChannelNextCursor] = useState<string | null>(null);
+  const [channelHasMore, setChannelHasMore] = useState(false);
+  const [channelLoadingMore, setChannelLoadingMore] = useState(false);
+  const channelSentinelRef = useRef<HTMLDivElement>(null);
   const [topics, setTopics] = useState<TopicSummaryDto[]>([]);
   const [selectedTopic, setSelectedTopic] = useState<string | null>(initialRoute.topic);
   const [topicArticles, setTopicArticles] = useState<ArticleSummaryDto[]>([]);
@@ -439,9 +443,18 @@ export const App: React.FC = () => {
           if (found) {
             const ch = await api.feedChannel(found.feed_id, false);
             setChannelArticles(ch.articles);
+            setChannelNextCursor(ch.next_cursor);
+            setChannelHasMore(ch.has_more);
+          } else {
+            setChannelArticles([]);
+            setChannelNextCursor(null);
+            setChannelHasMore(false);
           }
         } else {
           setSelectedChannel(null);
+          setChannelArticles([]);
+          setChannelNextCursor(null);
+          setChannelHasMore(false);
         }
       } else if (tab === "topics") {
         const [list, mem] = await Promise.all([api.listTopics(), api.getMemory()]);
@@ -570,6 +583,50 @@ export const App: React.FC = () => {
     observer.observe(el);
     return () => observer.disconnect();
   }, [tab, chronoHasMore, loadMoreChronological]);
+
+  const loadMoreChannel = useCallback(async () => {
+    if (
+      !selectedChannel ||
+      channelLoadingMore ||
+      !channelHasMore ||
+      !channelNextCursor
+    ) {
+      return;
+    }
+    setChannelLoadingMore(true);
+    try {
+      const data = await api.feedChannel(
+        selectedChannel.feed_id,
+        false,
+        channelNextCursor
+      );
+      setChannelArticles((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        const next = data.articles.filter((a) => !seen.has(a.id));
+        return [...prev, ...next];
+      });
+      setChannelNextCursor(data.next_cursor);
+      setChannelHasMore(data.has_more);
+    } finally {
+      setChannelLoadingMore(false);
+    }
+  }, [selectedChannel, channelLoadingMore, channelHasMore, channelNextCursor]);
+
+  useEffect(() => {
+    if (tab !== "channels" || !selectedChannel || !channelHasMore) return;
+    const el = channelSentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          loadMoreChannel().catch(() => {});
+        }
+      },
+      { rootMargin: "400px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tab, selectedChannel, channelHasMore, loadMoreChannel]);
 
   const chronoBlocks = useMemo(
     () => composeChronologicalBlocks(chronoArticles),
@@ -1166,6 +1223,25 @@ export const App: React.FC = () => {
                   onBookmark={handleBookmark}
                 />
               ))}
+            </div>
+            <div ref={channelSentinelRef} className="chrono-footer">
+              {channelLoadingMore ? (
+                <span className="loading-banner">
+                  <RefreshCw size={15} className="spin" /> Loading earlier stories…
+                </span>
+              ) : channelHasMore ? (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => loadMoreChannel().catch(() => {})}
+                >
+                  Load earlier stories
+                </button>
+              ) : channelArticles.length > 0 ? (
+                <span className="chrono-end-label">
+                  End of channel · {channelArticles.length} stories loaded
+                </span>
+              ) : null}
             </div>
           </>
         )}
