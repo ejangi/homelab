@@ -1,3 +1,10 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+    compress: "true"
+
 x-penpot-flags: &penpot-flags
   PENPOT_FLAGS: disable-email-verification disable-smtp enable-login-with-password enable-registration enable-mcp
 
@@ -21,6 +28,7 @@ services:
     image: n8nio/n8n:3.6.5
     container_name: n8n
     restart: unless-stopped
+    logging: *default-logging
     sysctls:
       # CRITICAL FIX: Keep IPv6 disabled to avoid resolution confusion
       - net.ipv6.conf.all.disable_ipv6=1
@@ -82,6 +90,7 @@ services:
     image: n8nio/runners:3.6.5
     container_name: n8n_runners
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - N8N_RUNNERS_AUTH_TOKEN=${N8N_RUNNERS_AUTH_TOKEN:?Set N8N_RUNNERS_AUTH_TOKEN in .env}
       - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679
@@ -99,6 +108,7 @@ services:
     image: ghcr.io/browserless/chromium:v2.66.0
     container_name: n8n_browserless
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - CONCURRENT=1
       - QUEUED=2
@@ -114,6 +124,7 @@ services:
       context: ./src/goodreads-api
     container_name: n8n_goodreads_api
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - n8n_backend
 
@@ -122,6 +133,7 @@ services:
     image: caddy:2.11.9
     container_name: n8n_caddy
     restart: always
+    logging: *default-logging
     environment:
       - N8N_HOST=${N8N_HOST:?Set N8N_HOST in .env}
     ports:
@@ -155,6 +167,7 @@ services:
     image: n8n-postgres-pgvector:17.12-alpine
     container_name: n8n_postgres
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_USER=${POSTGRES_USER}
@@ -176,6 +189,7 @@ services:
     image: postgres:17.12-alpine # Use the same image to ensure compatibility with pg_dump
     container_name: n8n_postgres_backup
     restart: unless-stopped
+    logging: *default-logging
     environment:
       # Database Connection Details - Variables are set for n8n/postgres compatibility
       - PGHOST=postgres
@@ -204,6 +218,7 @@ services:
       context: ./src/matrix
     container_name: n8n_matrix
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - MATRIX_HOMESERVER_URL=${MATRIX_HOMESERVER_URL}
       - MATRIX_USER_ID=${MATRIX_USER_ID}
@@ -241,6 +256,7 @@ services:
       dockerfile: src/matrix-backup/Dockerfile
     container_name: n8n_matrix_store_backup
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - MATRIX_STORE_DIR=/matrix-store
       - BACKUP_DIR=/backups
@@ -280,6 +296,7 @@ services:
       dockerfile: src/gnome-notifier/Dockerfile
     container_name: n8n_gnome_notifier
     restart: unless-stopped
+    logging: *default-logging
     user: "1000:1000"
     environment:
       - DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
@@ -303,6 +320,7 @@ services:
   grafana:
     image: grafana/grafana:13.4.0
     restart: unless-stopped
+    logging: *default-logging
     environment:
       GF_SERVER_ROOT_URL: https://${N8N_HOST}/logs/
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
@@ -320,6 +338,7 @@ services:
   loki:
     image: grafana/loki:3.7.11
     restart: unless-stopped
+    logging: *default-logging
     command: ["-config.file=/etc/loki/config.yml"]
     volumes:
       - ./src/logging/loki.yml:/etc/loki/config.yml:ro
@@ -329,6 +348,7 @@ services:
   alloy:
     image: grafana/alloy:v1.23.0
     restart: unless-stopped
+    logging: *default-logging
     # Router log files are root-owned, mode 0640; mount them read-only.
     user: "0:0"
     command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
@@ -348,15 +368,12 @@ services:
       TZ: Australia/Brisbane
     volumes:
       - ./logs/orbi:/var/log/orbi
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *default-logging
 
   icloud-photos-import:
     profiles: ["photo-import"]
     build: ./src/nextcloud
+    image: n8n-nextcloud:latest
     user: "1000:1000"
     init: true
     entrypoint: ["php", "/worker/import-icloud-photos.php"]
@@ -390,10 +407,7 @@ services:
         condition: service_started
     mem_limit: 2g
     cpus: 2
-    logging:
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *default-logging
     networks: [n8n_backend]
 
   # Ephemeral distributed cache for Nextcloud and Memories. No host port or
@@ -401,6 +415,7 @@ services:
   nextcloud-redis:
     image: redis:8.12-alpine
     restart: unless-stopped
+    logging: *default-logging
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -411,7 +426,9 @@ services:
 
   nextcloud:
     build: ./src/nextcloud
+    image: n8n-nextcloud:latest
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_DB: ${POSTGRES_DB}
@@ -447,7 +464,9 @@ services:
 
   nextcloud-cron:
     build: ./src/nextcloud
+    image: n8n-nextcloud:latest
     restart: unless-stopped
+    logging: *default-logging
     entrypoint: /cron.sh
     volumes:
       - type: bind
@@ -466,7 +485,9 @@ services:
   # Bounded variant detection without resuming Recognize or global cron.
   nextcloud-variants:
     build: ./src/nextcloud
+    image: n8n-nextcloud:latest
     restart: unless-stopped
+    logging: *default-logging
     user: "1000:1000"
     entrypoint: ["/bin/sh", "/var/www/html/custom_apps/photo_variants/scripts/worker.sh"]
     environment:
@@ -495,6 +516,7 @@ services:
   penpot-valkey:
     image: valkey/valkey:8.1
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - VALKEY_EXTRA_FLAGS=--maxmemory 128mb --maxmemory-policy volatile-lfu
     healthcheck:
@@ -508,6 +530,7 @@ services:
   penpot-backend:
     image: penpotapp/backend:2.20.0
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - penpot_assets:/opt/data/assets
     depends_on:
@@ -528,6 +551,7 @@ services:
   penpot-admin-console:
     image: penpotapp/admin-console:2.20.0
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -540,11 +564,13 @@ services:
   penpot-mcp:
     image: penpotapp/mcp:2.20.0
     restart: unless-stopped
+    logging: *default-logging
     networks: [n8n_backend]
 
   penpot-exporter:
     image: penpotapp/exporter:2.20.0
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       penpot-valkey:
         condition: service_healthy
@@ -558,6 +584,7 @@ services:
   penpot-frontend:
     image: penpotapp/frontend:2.20.0
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - penpot_assets:/opt/data/assets
     depends_on:
@@ -574,6 +601,7 @@ services:
   penpot_postgres_backup:
     image: postgres:17.12-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - BACKUP_LABEL=penpot
       - BACKUP_DATABASE=penpot
@@ -599,6 +627,7 @@ services:
       dockerfile: Dockerfile
     container_name: n8n_broadsheet_extractor
     restart: unless-stopped
+    logging: *default-logging
     init: true
     shm_size: "1gb"
     extra_hosts:
@@ -622,6 +651,7 @@ services:
       dockerfile: Dockerfile
     container_name: n8n_broadsheet_api
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -670,12 +700,12 @@ services:
         VITE_MEDIA_BASE_URL: "/news/media"
     container_name: n8n_broadsheet_web
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - n8n_backend
 
 # Volume & Network Definition
 volumes:
-  nextcloud_data:
   grafana_data:
   loki_data:
   alloy_data:

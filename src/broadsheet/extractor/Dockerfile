@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/playwright:v1.52.0-noble
+FROM node:22-bookworm-slim AS builder
 
 WORKDIR /app
 
@@ -9,8 +9,20 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
 
-ENV NODE_ENV=production
-ENV PORT=3000
+FROM node:22-bookworm-slim
+
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    PORT=3000 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+COPY package.json ./
+RUN npm install --omit=dev --no-audit --no-fund \
+    && npx playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/*
+
+COPY --from=builder /app/dist ./dist
 
 EXPOSE 3000
 
