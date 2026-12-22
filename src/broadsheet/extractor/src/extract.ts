@@ -381,14 +381,17 @@ function htmlToPlainText(html: string): string {
   return raw.replace(/\s+/g, " ").trim();
 }
 
-export async function fetchHtmlHttp(url: string): Promise<{
+export async function fetchHtmlHttp(
+  url: string,
+  timeoutMs: number = REQUEST_TIMEOUT_MS
+): Promise<{
   status: number;
   finalUrl: string;
   contentType: string;
   html: string;
 }> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       headers: {

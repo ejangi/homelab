@@ -176,7 +176,7 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
 
   let initial;
   try {
-    initial = await fetchHtmlHttp(normalizedUrl);
+    initial = await fetchHtmlHttp(normalizedUrl, 10_000);
   } catch (err) {
     return {
       status: "error",
@@ -217,7 +217,7 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
     if (meta.siteUrl) {
       siteUrl = meta.siteUrl;
       try {
-        const home = await fetchHtmlHttp(siteUrl);
+        const home = await fetchHtmlHttp(siteUrl, 6_000);
         if (home.status < 400) homepageHtml = home.html;
       } catch {
         // homepage fetch is best-effort for logo extraction
@@ -238,7 +238,7 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
     feedUrl = discoverAlternateFeedUrl(homepageHtml, initial.finalUrl);
     if (feedUrl) {
       try {
-        const feedRes = await fetchHtmlHttp(feedUrl);
+        const feedRes = await fetchHtmlHttp(feedUrl, 6_000);
         if (feedRes.status < 400 && looksLikeFeed(feedRes.contentType, feedRes.html)) {
           feedBody = feedRes.html;
           feedUrl = feedRes.finalUrl;
@@ -250,30 +250,37 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
       }
     }
 
-    // Fallback: probe known site feeds & common feed paths if no <link rel="alternate"> was found
+    // Fallback: probe known site feeds & common feed paths in parallel (5s timeout each)
+    // so sites without RSS never stall /probe for 30+ seconds.
     if (!feedUrl) {
       const parsedFinal = new URL(initial.finalUrl);
       const origin = parsedFinal.origin;
       const host = parsedFinal.hostname.toLowerCase();
-      const candidates: string[] = [
-        ...(KNOWN_SITE_FEEDS[host] || []),
-        `${origin}/feed`,
-        `${origin}/rss.xml`,
-        `${origin}/feed.xml`,
-        `${origin}/atom.xml`,
-        `${origin}/rss`,
-        `${origin}/feeds/all`,
-      ];
-      for (const candidateUrl of candidates) {
-        try {
-          const feedRes = await fetchHtmlHttp(candidateUrl);
+      const candidates = Array.from(
+        new Set<string>([
+          ...(KNOWN_SITE_FEEDS[host] || []),
+          `${origin}/feed`,
+          `${origin}/rss.xml`,
+          `${origin}/feed.xml`,
+          `${origin}/atom.xml`,
+          `${origin}/rss`,
+          `${origin}/feeds/all`,
+        ])
+      );
+      const settled = await Promise.allSettled(
+        candidates.map(async (candidateUrl) => {
+          const feedRes = await fetchHtmlHttp(candidateUrl, 5_000);
           if (feedRes.status < 400 && looksLikeFeed(feedRes.contentType, feedRes.html)) {
-            feedBody = feedRes.html;
-            feedUrl = feedRes.finalUrl;
-            break;
+            return { body: feedRes.html, url: feedRes.finalUrl };
           }
-        } catch {
-          // continue trying candidates
+          return null;
+        })
+      );
+      for (const result of settled) {
+        if (result.status === "fulfilled" && result.value) {
+          feedBody = result.value.body;
+          feedUrl = result.value.url;
+          break;
         }
       }
     }
@@ -313,10 +320,10 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
   const title = feedMeta.title || pageTitle || new URL(siteUrl).hostname;
   const description = feedMeta.description || pageDescription;
 
-  // Test one sample article for paywalls or extraction issues
+  // Test one sample article for paywalls or extraction issues (6s cap)
   if (feedMeta.sampleArticleUrl) {
     try {
-      const sampleRes = await fetchHtmlHttp(feedMeta.sampleArticleUrl);
+      const sampleRes = await fetchHtmlHttp(feedMeta.sampleArticleUrl, 6_000);
       const extracted = extractFromHtml(
         sampleRes.html,
         sampleRes.finalUrl,
