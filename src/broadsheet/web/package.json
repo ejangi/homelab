@@ -10,12 +10,16 @@
     "gen:api": "openapi-typescript http://localhost:8080/api/v1/openapi.json -o src/api/openapi.d.ts"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/newsreader": "^5.3.1",
     "@simplewebauthn/browser": "^13.1.0",
+    "dompurify": "^3.5.2",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@types/dompurify": "^3.0.5",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",

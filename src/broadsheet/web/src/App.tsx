@@ -33,7 +33,7 @@ import { AuthView } from "./components/AuthView";
 import { InterestProfile } from "./components/InterestProfile";
 import { CompactArticleRow, MagazineBlockView } from "./components/MagazineCards";
 import { PublisherMark } from "./components/PublisherMark";
-import { ReaderModal, type ReaderPrefs } from "./components/ReaderModal";
+import { ReaderModal, stripTrackingParams, type ReaderPrefs } from "./components/ReaderModal";
 
 type Tab = "today" | "topics" | "channels" | "chronological" | "profile" | "admin" | "search";
 
@@ -366,7 +366,7 @@ export const App: React.FC = () => {
 
   const handleOpenArticle = (a: ArticleSummaryDto) => {
     if (a.is_paywalled) {
-      window.open(a.canonical_url, "_blank", "noopener,noreferrer");
+      window.open(stripTrackingParams(a.canonical_url), "_blank", "noopener,noreferrer");
       api
         .sendEvents([
           {

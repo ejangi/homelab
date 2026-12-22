@@ -8,14 +8,57 @@ const DEFAULT_UA =
   process.env.USER_AGENT || "Mozilla/5.0 (compatible; BroadsheetBot/1.0)";
 const REQUEST_TIMEOUT_MS = Number(process.env.REQUEST_TIMEOUT_MS || "15000");
 
+const TRACKING_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "msclkid",
+  "yclid",
+  "igshid",
+  "mc_cid",
+  "mc_eid",
+  "_hsenc",
+  "_hsmi",
+  "hsctatracking",
+  "ref_src",
+  "ref_url",
+  "spm",
+  "si",
+  "ocid",
+  "cmpid",
+  "ncid",
+  "icid",
+  "s_cid",
+  "ns_mchannel",
+  "ns_source",
+  "ns_campaign",
+]);
+
 function resolveUrl(raw: string | null | undefined, baseUrl: string): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.startsWith("data:")) return null;
+  if (!trimmed || trimmed.startsWith("data:") || trimmed.startsWith("javascript:")) return null;
   try {
-    return new URL(trimmed, baseUrl).toString();
+    const u = new URL(trimmed, baseUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return u.toString();
   } catch {
     return null;
+  }
+}
+
+function stripTrackingParams(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    for (const key of Array.from(u.searchParams.keys())) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith("utm_") || TRACKING_PARAMS.has(lower)) {
+        u.searchParams.delete(key);
+      }
+    }
+    return u.toString();
+  } catch {
+    return rawUrl;
   }
 }
 
@@ -292,8 +335,10 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
   const root = document.getElementById("__bs_root");
   if (!root) return preStripped;
 
-  // Remove junk chrome, social widgets, forms, buttons, inline SVGs
-  for (const el of Array.from(root.querySelectorAll(`${JUNK_SELECTORS}, header, svg`))) {
+  // Remove junk chrome, social widgets, forms, buttons, embeds, inline SVGs
+  for (const el of Array.from(
+    root.querySelectorAll(`${JUNK_SELECTORS}, header, svg, object, embed, applet, base, meta, link, canvas`)
+  )) {
     el.remove();
   }
 
@@ -301,7 +346,7 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
   const FOLLOW_HREF_RE =
     /news\.google\.com\/publications|apple\.news\/|flipboard\.com\/@|twitter\.com\/intent|x\.com\/intent|facebook\.com\/sharer|linkedin\.com\/share|reddit\.com\/submit/i;
   const BADGE_IMG_RE =
-    /(1x1|pixel|spacer|gravatar|icon|badge|share|follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button)/i;
+    /(1x1|pixel|spacer|gravatar|icon|badge|share|follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button|doubleclick\.net|google-analytics\.com|googletagmanager\.com|scorecardresearch\.com|quantserve\.com|facebook\.com\/tr\b|t\.co\/i\/adsct|bat\.bing\.com)/i;
 
   for (const a of Array.from(root.querySelectorAll("a[href]"))) {
     const href = a.getAttribute("href") || "";
@@ -318,9 +363,11 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
       const href = el.getAttribute("href");
       const resolved = resolveUrl(href, baseUrl);
       if (resolved) {
-        el.setAttribute("href", resolved);
+        el.setAttribute("href", stripTrackingParams(resolved));
         el.setAttribute("target", "_blank");
         el.setAttribute("rel", "noopener noreferrer");
+      } else {
+        el.removeAttribute("href");
       }
     } else if (tag === "img") {
       const rawSrc =

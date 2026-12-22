@@ -1,3 +1,4 @@
+import DOMPurify from "dompurify";
 import {
   ExternalLink,
   ListChecks,
@@ -31,31 +32,140 @@ interface Props {
 const FOLLOW_HREF_RE =
   /news\.google\.com\/publications|apple\.news\/|flipboard\.com\/@|twitter\.com\/intent|x\.com\/intent|facebook\.com\/sharer|linkedin\.com\/share|reddit\.com\/submit/i;
 const BADGE_IMG_RE =
-  /(follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button)/i;
+  /(follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button|doubleclick\.net|google-analytics\.com|googletagmanager\.com|scorecardresearch\.com|quantserve\.com|facebook\.com\/tr\b|t\.co\/i\/adsct|bat\.bing\.com)/i;
+
+const TRACKING_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "msclkid",
+  "yclid",
+  "igshid",
+  "mc_cid",
+  "mc_eid",
+  "_hsenc",
+  "_hsmi",
+  "hsctatracking",
+  "ref_src",
+  "ref_url",
+  "spm",
+  "si",
+  "ocid",
+  "cmpid",
+  "ncid",
+  "icid",
+  "s_cid",
+  "ns_mchannel",
+  "ns_source",
+  "ns_campaign",
+]);
+
+export function stripTrackingParams(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return rawUrl;
+    for (const key of Array.from(u.searchParams.keys())) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith("utm_") || TRACKING_PARAMS.has(lower)) {
+        u.searchParams.delete(key);
+      }
+    }
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+const READER_PURIFY_CONFIG = {
+  ALLOWED_TAGS: [
+    "p",
+    "br",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "ul",
+    "ol",
+    "li",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "del",
+    "mark",
+    "small",
+    "sub",
+    "sup",
+    "a",
+    "img",
+    "figure",
+    "figcaption",
+    "pre",
+    "code",
+    "hr",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "div",
+    "span",
+  ],
+  ALLOWED_ATTR: [
+    "href",
+    "src",
+    "alt",
+    "title",
+    "target",
+    "rel",
+    "loading",
+    "referrerpolicy",
+    "colspan",
+    "rowspan",
+  ],
+  ALLOW_DATA_ATTR: false,
+  ALLOWED_URI_REGEXP: /^https?:\/\//i,
+};
 
 /**
  * Cleans article body HTML for the reader:
- * - Strips publisher follow/share widgets (e.g. Google News follow badges) & dangling "By" stubs
- * - Sets referrerpolicy="no-referrer" on inline images to avoid hotlink blocks
+ * - Strict DOMPurify allowlist sanitization (blocks all scripts, embeds, event handlers, non-http URIs)
+ * - Strips publisher follow/share widgets, tracker pixels, and tracking query parameters
+ * - Sets referrerpolicy="no-referrer" on inline images & rel="noopener noreferrer" on links
  * - Removes a duplicate leading hero image when `article.image_url` is already shown above
  */
 function prepareReaderHtml(html: string, hasHeroHeader: boolean): string {
   if (!html) return html;
   try {
-    const doc = new DOMParser().parseFromString(html, "text/html");
+    const purified = DOMPurify.sanitize(html, READER_PURIFY_CONFIG);
+    const doc = new DOMParser().parseFromString(purified, "text/html");
 
-    // 1. Strip follow/share widgets & badges
+    // 1. Strip follow/share widgets & tracking query params on links
     for (const a of Array.from(doc.body.querySelectorAll("a[href]"))) {
       const href = a.getAttribute("href") || "";
       const title = a.getAttribute("title") || "";
-      if (FOLLOW_HREF_RE.test(href) || /^follow\s+(us|on|google|apple)/i.test(title.trim())) {
+      if (
+        !/^https?:\/\//i.test(href) ||
+        FOLLOW_HREF_RE.test(href) ||
+        /^follow\s+(us|on|google|apple)/i.test(title.trim())
+      ) {
         a.remove();
+      } else {
+        a.setAttribute("href", stripTrackingParams(href));
+        a.setAttribute("target", "_blank");
+        a.setAttribute("rel", "noopener noreferrer");
       }
     }
     for (const img of Array.from(doc.body.querySelectorAll("img"))) {
       const src = img.getAttribute("src") || "";
       const alt = img.getAttribute("alt") || "";
-      if (BADGE_IMG_RE.test(src) || BADGE_IMG_RE.test(alt)) {
+      if (!/^https?:\/\//i.test(src) || BADGE_IMG_RE.test(src) || BADGE_IMG_RE.test(alt)) {
         img.remove();
       } else {
         img.setAttribute("referrerpolicy", "no-referrer");
@@ -237,7 +347,7 @@ export const ReaderModal: React.FC<Props> = ({
   const handleShare = async () => {
     if (!article) return;
     try {
-      await navigator.clipboard.writeText(article.canonical_url);
+      await navigator.clipboard.writeText(stripTrackingParams(article.canonical_url));
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -292,7 +402,7 @@ export const ReaderModal: React.FC<Props> = ({
                 </button>
                 <a
                   className="btn"
-                  href={article.canonical_url}
+                  href={stripTrackingParams(article.canonical_url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   title="Open original website"
@@ -379,7 +489,7 @@ export const ReaderModal: React.FC<Props> = ({
                   </p>
                   <a
                     className="btn btn-primary"
-                    href={article.canonical_url}
+                    href={stripTrackingParams(article.canonical_url)}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
