@@ -10,3 +10,6 @@ logs/orbi/
 
 # Private recovery snapshots include environment secrets.
 backups/pre-upgrade-*/
+
+# TypeScript incremental build cache
+*.tsbuildinfo
