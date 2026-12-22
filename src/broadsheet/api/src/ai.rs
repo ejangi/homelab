@@ -581,19 +581,19 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
             first_n_words(&body, 750)
         );
 
-        let mut user_content = vec![serde_json::json!({
-            "type": "text",
-            "text": prompt_text
-        })];
-
-        if hero_image_eligible {
+        let mut image_attached = false;
+        let user_content: serde_json::Value = if state.config.llm_vision_enabled && hero_image_eligible {
+            let mut parts = vec![serde_json::json!({
+                "type": "text",
+                "text": prompt_text
+            })];
             if let Some(ref rel) = local_image_path {
                 let full_path = state.config.media_dir.join(rel);
                 if let Ok(bytes) = tokio::fs::read(&full_path).await {
-                    // Convert WebP to compact JPEG for broad LM Studio multimodal vision compatibility
+                    // Convert WebP to compact 512px JPEG for LM Studio multimodal vision compatibility
                     let jpeg_b64 = tokio::task::spawn_blocking(move || -> Option<String> {
                         let img = image::load_from_memory(&bytes).ok()?;
-                        let small = img.thumbnail(768, 768);
+                        let small = img.thumbnail(512, 512);
                         let mut cur = std::io::Cursor::new(Vec::new());
                         small.write_to(&mut cur, image::ImageFormat::Jpeg).ok()?;
                         Some(STANDARD.encode(cur.into_inner()))
@@ -603,7 +603,8 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
                     .flatten();
 
                     if let Some(b64) = jpeg_b64 {
-                        user_content.push(serde_json::json!({
+                        image_attached = true;
+                        parts.push(serde_json::json!({
                             "type": "image_url",
                             "image_url": {
                                 "url": format!("data:image/jpeg;base64,{}", b64)
@@ -612,7 +613,10 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
                     }
                 }
             }
-        }
+            serde_json::Value::Array(parts)
+        } else {
+            serde_json::Value::String(prompt_text)
+        };
 
         let payload = serde_json::json!({
             "model": state.config.lm_studio_model,
@@ -670,7 +674,11 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
                 _ => "brief".to_string(),
             };
             let importance = cls.importance_score.clamp(1, 10) as i16;
-            let hero_approved = hero_image_eligible && cls.hero_visual_approved;
+            let hero_approved = if image_attached {
+                hero_image_eligible && cls.hero_visual_approved
+            } else {
+                hero_image_eligible
+            };
             let topics = consolidate_llm_topics(
                 state,
                 &cls.topics,

@@ -10,6 +10,7 @@ pub struct Config {
     pub lm_studio_api_key: String,
     pub lm_studio_model: String,
     pub lm_studio_ttl_seconds: u64,
+    pub llm_vision_enabled: bool,
     pub media_dir: PathBuf,
     pub fastembed_cache_dir: PathBuf,
     pub webauthn_rp_id: String,
@@ -44,6 +45,9 @@ impl Config {
             lm_studio_ttl_seconds: env_opt("LM_STUDIO_TTL_SECONDS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(3600),
+            llm_vision_enabled: env_opt("LM_STUDIO_VISION_ENABLED")
+                .map(|v| matches!(v.to_lowercase().as_str(), "true" | "1" | "yes"))
+                .unwrap_or(false),
             media_dir: PathBuf::from(
                 env_opt("MEDIA_DIR").unwrap_or_else(|| "/data/media".to_string()),
             ),
