@@ -14,7 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   newEventId,
@@ -141,6 +141,131 @@ function loadReaderPrefs(): ReaderPrefs {
   return { theme: "light", fontSize: 19 };
 }
 
+function formatBrisbaneDayLabel(iso: string): string {
+  const fmt = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Brisbane",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const d = new Date(iso);
+  const now = new Date();
+  const yest = new Date(now.getTime() - 86_400_000);
+  const key = fmt.format(d);
+  if (key === fmt.format(now)) return "Today";
+  if (key === fmt.format(yest)) return "Yesterday";
+  return new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Brisbane",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }).format(d);
+}
+
+/**
+ * Weaves feature/highlight magazine blocks into a strict reverse-chronological list
+ * without ever reordering timestamps, inserting Brisbane day dividers when dates change.
+ */
+function composeChronologicalBlocks(articles: ArticleSummaryDto[]): MagazineBlockDto[] {
+  const blocks: MagazineBlockDto[] = [];
+  let i = 0;
+  let compactBuf: ArticleSummaryDto[] = [];
+  let compactDay: string | null = null;
+  let sinceFeature = 0;
+
+  const flushCompact = () => {
+    if (compactBuf.length > 0) {
+      blocks.push({
+        block_type: "compact_list",
+        section_title: compactDay,
+        articles: compactBuf,
+      });
+      compactBuf = [];
+    }
+  };
+
+  while (i < articles.length) {
+    const a = articles[i];
+    const day = formatBrisbaneDayLabel(a.published_at);
+
+    // Flush compact list cleanly on day boundaries
+    if (compactBuf.length > 0 && compactDay !== day) {
+      flushCompact();
+    }
+
+    const isLead = i === 0;
+    const dueForFeature = isLead || sinceFeature >= 5;
+
+    // 1) Hero feature for the very first visual story or high-impact stories every ~8 items
+    if (
+      (isLead || sinceFeature >= 8) &&
+      a.hero_image_eligible &&
+      Boolean(a.image_url) &&
+      (isLead || a.importance_score >= 6 || sinceFeature >= 10)
+    ) {
+      flushCompact();
+      blocks.push({
+        block_type: "hero_full",
+        section_title: day,
+        articles: [a],
+      });
+      i += 1;
+      sinceFeature = 0;
+      continue;
+    }
+
+    // 2) Side-by-side grid pair when two consecutive stories on the same day have good images
+    if (
+      dueForFeature &&
+      i + 1 < articles.length &&
+      a.image_url &&
+      (a.image_width ?? 400) >= 400 &&
+      articles[i + 1].image_url &&
+      (articles[i + 1].image_width ?? 400) >= 400 &&
+      formatBrisbaneDayLabel(articles[i + 1].published_at) === day
+    ) {
+      flushCompact();
+      blocks.push({
+        block_type: "grid_pair",
+        section_title: day,
+        articles: [a, articles[i + 1]],
+      });
+      i += 2;
+      sinceFeature = 0;
+      continue;
+    }
+
+    // 3) Editorial highlight card for a strong image-less story
+    if (
+      dueForFeature &&
+      !a.image_url &&
+      Boolean(a.editorial_blurb || a.summary_raw)
+    ) {
+      flushCompact();
+      blocks.push({
+        block_type: "editorial_highlight",
+        section_title: day,
+        articles: [a],
+      });
+      i += 1;
+      sinceFeature = 0;
+      continue;
+    }
+
+    // 4) Compact row
+    compactDay = day;
+    compactBuf.push(a);
+    sinceFeature += 1;
+    i += 1;
+    if (compactBuf.length >= 5) {
+      flushCompact();
+    }
+  }
+
+  flushCompact();
+  return blocks;
+}
+
 export const App: React.FC = () => {
   const initialRoute = parseLocation();
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(loadReaderPrefs);
@@ -162,6 +287,10 @@ export const App: React.FC = () => {
   const [todayBlocks, setTodayBlocks] = useState<MagazineBlockDto[]>([]);
   const [rerankedByLlm, setRerankedByLlm] = useState(false);
   const [chronoArticles, setChronoArticles] = useState<ArticleSummaryDto[]>([]);
+  const [chronoNextCursor, setChronoNextCursor] = useState<string | null>(null);
+  const [chronoHasMore, setChronoHasMore] = useState(false);
+  const [chronoLoadingMore, setChronoLoadingMore] = useState(false);
+  const chronoSentinelRef = useRef<HTMLDivElement>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [feeds, setFeeds] = useState<FeedSubscriptionDto[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(
@@ -289,6 +418,8 @@ export const App: React.FC = () => {
       } else if (tab === "chronological") {
         const data = await api.feedChronological(unreadOnly);
         setChronoArticles(data.articles);
+        setChronoNextCursor(data.next_cursor);
+        setChronoHasMore(data.has_more);
       } else if (tab === "channels") {
         const [list, mem] = await Promise.all([
           api.listFeeds(),
@@ -406,6 +537,44 @@ export const App: React.FC = () => {
         patchArticleInLists(a.id, { bookmarked_at: a.bookmarked_at });
       });
   };
+
+  const loadMoreChronological = useCallback(async () => {
+    if (chronoLoadingMore || !chronoHasMore || !chronoNextCursor) return;
+    setChronoLoadingMore(true);
+    try {
+      const data = await api.feedChronological(unreadOnly, chronoNextCursor);
+      setChronoArticles((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        const next = data.articles.filter((a) => !seen.has(a.id));
+        return [...prev, ...next];
+      });
+      setChronoNextCursor(data.next_cursor);
+      setChronoHasMore(data.has_more);
+    } finally {
+      setChronoLoadingMore(false);
+    }
+  }, [chronoLoadingMore, chronoHasMore, chronoNextCursor, unreadOnly]);
+
+  useEffect(() => {
+    if (tab !== "chronological" || !chronoHasMore) return;
+    const el = chronoSentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          loadMoreChronological().catch(() => {});
+        }
+      },
+      { rootMargin: "400px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tab, chronoHasMore, loadMoreChronological]);
+
+  const chronoBlocks = useMemo(
+    () => composeChronologicalBlocks(chronoArticles),
+    [chronoArticles]
+  );
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1016,23 +1185,57 @@ export const App: React.FC = () => {
             </div>
             {viewLoading && chronoArticles.length === 0 ? (
               <div className="magazine-stack">
-                <div className="skeleton skeleton-row" />
+                <div className="skeleton skeleton-hero" />
                 <div className="skeleton skeleton-row" />
                 <div className="skeleton skeleton-row" />
               </div>
             ) : chronoArticles.length === 0 ? (
               <div className="empty-state">No articles found.</div>
             ) : (
-              <div className="compact-list">
-                {chronoArticles.map((a) => (
-                  <CompactArticleRow
-                    key={a.id}
-                    article={a}
-                    onOpen={handleOpenArticle}
-                    onFeedback={handleFeedback}
-                    onBookmark={handleBookmark}
-                  />
-                ))}
+              <div className="magazine-stack">
+                {chronoBlocks.map((block, idx) => {
+                  const prevDay = idx > 0 ? chronoBlocks[idx - 1].section_title : null;
+                  const showDayDivider =
+                    idx > 0 &&
+                    Boolean(block.section_title) &&
+                    block.section_title !== prevDay;
+                  return (
+                    <div key={`chrono-${block.block_type}-${idx}`} className="today-block-wrap">
+                      {showDayDivider && (
+                        <div className="today-section-divider">
+                          <h2 className="today-section-title">{block.section_title}</h2>
+                        </div>
+                      )}
+                      <MagazineBlockView
+                        block={block}
+                        onOpen={handleOpenArticle}
+                        onOpenId={(id) => openModalArticle(id)}
+                        onFeedback={handleFeedback}
+                        onBookmark={handleBookmark}
+                      />
+                    </div>
+                  );
+                })}
+
+                <div ref={chronoSentinelRef} className="chrono-footer">
+                  {chronoLoadingMore ? (
+                    <span className="loading-banner">
+                      <RefreshCw size={15} className="spin" /> Loading earlier stories…
+                    </span>
+                  ) : chronoHasMore ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => loadMoreChronological().catch(() => {})}
+                    >
+                      Load earlier stories
+                    </button>
+                  ) : (
+                    <span className="chrono-end-label">
+                      End of chronological feed · {chronoArticles.length} stories loaded
+                    </span>
+                  )}
+                </div>
               </div>
             )}
           </>

@@ -1811,3 +1811,14 @@ button {
   font-family: inherit;
   padding: 8px 0;
 }
+
+.chrono-footer {
+  display: flex;
+  justify-content: center;
+  padding: 18px 0 8px;
+}
+
+.chrono-end-label {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
