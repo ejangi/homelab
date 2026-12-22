@@ -237,22 +237,22 @@ export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPr
         </div>
       )}
 
-      {/* 1. Reading Appearance */}
+      {/* 1. App & Reading Appearance */}
       <section className="settings-card">
-        <h2 className="settings-card-title">Reading Appearance</h2>
+        <h2 className="settings-card-title">Appearance &amp; Reading</h2>
         <p className="settings-card-desc">
-          Applies to all articles you open in the reader modal.
+          Applies your chosen color scheme across the entire Broadsheet app and sets your preferred article font size.
         </p>
 
         <div className="appearance-controls">
           <div>
             <label style={{ display: "block", fontWeight: 600, fontSize: "0.88rem", marginBottom: 8 }}>
-              Reader Theme
+              App Theme
             </label>
             <div style={{ display: "flex", gap: 10 }}>
               {(
                 [
-                  { id: "light", label: "Light", bg: "var(--surface)", fg: "var(--text)" },
+                  { id: "light", label: "Light", bg: "var(--light-surface)", fg: "var(--light-text)" },
                   { id: "sepia", label: "Sepia", bg: "var(--sepia-bg)", fg: "var(--sepia-text)" },
                   { id: "dark", label: "Dark", bg: "var(--dark-bg)", fg: "var(--dark-text)" },
                 ] as const

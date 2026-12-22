@@ -144,6 +144,9 @@ function loadReaderPrefs(): ReaderPrefs {
 export const App: React.FC = () => {
   const initialRoute = parseLocation();
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(loadReaderPrefs);
+  useEffect(() => {
+    document.documentElement.dataset.theme = readerPrefs.theme;
+  }, [readerPrefs.theme]);
   const updateReaderPrefs = useCallback((next: ReaderPrefs) => {
     setReaderPrefs(next);
     try {
