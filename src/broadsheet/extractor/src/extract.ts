@@ -267,6 +267,8 @@ const JUNK_SELECTORS = [
   "[role='complementary']",
   "[role='contentinfo']",
   "[aria-hidden='true']",
+  "[hidden]",
+  "template",
   "#breaking-news",
   ".breaking-news",
   ".social",
@@ -323,8 +325,33 @@ function attachComputedStyleShim(doc: Document) {
   }
 }
 
+const HIDDEN_STYLE_RE =
+  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*!important)?(?=\s*;|\s*$)|font-size\s*:\s*0(?:px|em|rem|%)?(?:\s*!important)?(?=\s*;|\s*$)|color\s*:\s*transparent(?:\s*!important)?(?=\s*;|\s*$)|text-indent\s*:\s*-\d{4,}|clip-path\s*:\s*inset\(\s*100%)/i;
+
+// Strips invisible Unicode smuggling characters (zero-width, bidi overrides,
+// Unicode Tag block U+E0000..U+E007F, soft hyphens, and non-whitespace controls).
+const INVISIBLE_UNICODE_RE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u180E\u200B-\u200F\u2028-\u202F\u2060-\u206F\uFEFF]|\uDB40[\uDC00-\uDC7F]/g;
+
+export function stripInvisibleUnicode(text: string): string {
+  return text.replace(INVISIBLE_UNICODE_RE, "");
+}
+
+function stripHiddenElements(root: Document | Element) {
+  for (const el of Array.from(root.querySelectorAll("[style]"))) {
+    const style = el.getAttribute("style") || "";
+    if (HIDDEN_STYLE_RE.test(style)) {
+      el.remove();
+    }
+  }
+}
+
+function stripHtmlComments(html: string): string {
+  return html.replace(/<!--[\s\S]*?-->/g, "");
+}
+
 function sanitizeArticleHtml(html: string, baseUrl: string): string {
-  const preStripped = html
+  const preStripped = stripHtmlComments(html)
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<noscript[\s\S]*?<\/noscript>/gi, "")
@@ -335,12 +362,13 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
   const root = document.getElementById("__bs_root");
   if (!root) return preStripped;
 
-  // Remove junk chrome, social widgets, forms, buttons, embeds, inline SVGs
+  // Remove junk chrome, hidden elements, social widgets, forms, buttons, embeds, inline SVGs
   for (const el of Array.from(
     root.querySelectorAll(`${JUNK_SELECTORS}, header, svg, object, embed, applet, base, meta, link, canvas`)
   )) {
     el.remove();
   }
+  stripHiddenElements(root);
 
   // Remove follow/syndication/share links (Google News, Apple News, social share intents)
   const FOLLOW_HREF_RE =
@@ -422,10 +450,10 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
 
 function htmlToPlainText(html: string): string {
   if (!html) return "";
-  const { document } = parseHTML(`<div id="__bs_txt">${html}</div>`);
+  const { document } = parseHTML(`<div id="__bs_txt">${stripHtmlComments(html)}</div>`);
   const el = document.getElementById("__bs_txt");
   const raw = el?.textContent ?? html.replace(/<[^>]+>/g, " ");
-  return raw.replace(/\s+/g, " ").trim();
+  return stripInvisibleUnicode(raw).replace(/\s+/g, " ").trim();
 }
 
 export async function fetchHtmlHttp(
@@ -526,7 +554,8 @@ export function extractFromHtml(
   httpStatus: number,
   summaryHint?: string
 ): ExtractedArticle {
-  const { document } = parseHTML(html);
+  const cleanedHtml = stripHtmlComments(html);
+  const { document } = parseHTML(cleanedHtml);
   const jsonLd = collectJsonLdInfo(document, url);
 
   let title =
@@ -546,10 +575,11 @@ export function extractFromHtml(
 
   // Primary extractor: Defuddle (with getComputedStyle shim for linkedom)
   try {
-    const { document: defDoc } = parseHTML(html);
+    const { document: defDoc } = parseHTML(cleanedHtml);
     for (const el of Array.from(defDoc.querySelectorAll(JUNK_SELECTORS))) {
       el.remove();
     }
+    stripHiddenElements(defDoc as unknown as Document);
     stripPlaceholderImages(defDoc as unknown as Document);
     attachComputedStyleShim(defDoc as unknown as Document);
     const DefuddleCtor = (
@@ -593,10 +623,11 @@ export function extractFromHtml(
   // Fallback extractor: @mozilla/readability
   if (!contentHtml || htmlToPlainText(contentHtml).split(/\s+/).filter(Boolean).length < 40) {
     try {
-      const { document: cloned } = parseHTML(html);
+      const { document: cloned } = parseHTML(cleanedHtml);
       for (const el of Array.from(cloned.querySelectorAll(JUNK_SELECTORS))) {
         el.remove();
       }
+      stripHiddenElements(cloned as unknown as Document);
       stripPlaceholderImages(cloned as unknown as Document);
       const reader = new Readability(cloned as unknown as Document);
       const article = reader.parse();
@@ -620,10 +651,11 @@ export function extractFromHtml(
 
   // Semantic prose-only fallback (NEVER dump raw document.body with headers/nav/social chrome)
   if (!contentHtml || htmlToPlainText(contentHtml).split(/\s+/).filter(Boolean).length < 30) {
-    const { document: cleanDoc } = parseHTML(html);
+    const { document: cleanDoc } = parseHTML(cleanedHtml);
     for (const el of Array.from(cleanDoc.querySelectorAll(`${JUNK_SELECTORS}, header`))) {
       el.remove();
     }
+    stripHiddenElements(cleanDoc as unknown as Document);
     stripPlaceholderImages(cleanDoc as unknown as Document);
     const container =
       cleanDoc.querySelector(
@@ -672,9 +704,14 @@ export function extractFromHtml(
   // Remove duplicate leading body image when it matches the hero/og:image candidate
   contentHtml = stripDuplicateHeroFromHtml(contentHtml, imageCandidates);
 
+  const cleanTitle = stripInvisibleUnicode(title).replace(/\s+/g, " ").trim();
+  const cleanAuthor = author
+    ? stripInvisibleUnicode(author).replace(/\s+/g, " ").trim() || undefined
+    : undefined;
+
   return {
-    title,
-    author: author || undefined,
+    title: cleanTitle,
+    author: cleanAuthor,
     publishedAt: publishedAt || undefined,
     contentHtml,
     contentText,
