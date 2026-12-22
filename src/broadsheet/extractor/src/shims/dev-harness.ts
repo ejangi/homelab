@@ -97,7 +97,7 @@ function createOfflineBrowserProxy(browser: Browser, snapshotUrl: string, html: 
   });
 }
 
-async function testLocal(shimId: string, fixtureOverride?: string) {
+async function testLocal(shimId: string, fixtureOverride?: string, urlOverride?: string) {
   const shim = getShimById(shimId);
   if (!shim) {
     throw new Error(`Unknown shim '${shimId}' in registry`);
@@ -110,6 +110,7 @@ async function testLocal(shimId: string, fixtureOverride?: string) {
   }
   const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as SnapshotMeta;
   const html = fs.readFileSync(htmlPath, "utf8");
+  const targetUrl = urlOverride || meta.finalUrl || meta.url;
 
   // Intercept global fetch as well so fetchMode: "http" shims run 100% offline against the snapshot
   const origFetch = globalThis.fetch;
@@ -121,15 +122,15 @@ async function testLocal(shimId: string, fixtureOverride?: string) {
 
   const browser = await launchBrowser();
   try {
-    const offlineBrowser = createOfflineBrowserProxy(browser, meta.finalUrl || meta.url, html);
-    const items = await shim.discoverItems(meta.finalUrl || meta.url, offlineBrowser);
+    const offlineBrowser = createOfflineBrowserProxy(browser, targetUrl, html);
+    const items = await shim.discoverItems(targetUrl, offlineBrowser);
     console.log(
       JSON.stringify(
         {
           mode: "test-local",
           shimId,
           fixture: fixtureOverride || shimId,
-          url: meta.finalUrl || meta.url,
+          url: targetUrl,
           itemCount: items.length,
           sample: items.slice(0, 2),
         },
@@ -176,16 +177,16 @@ async function validateLive(shimId: string, url: string) {
 }
 
 async function main() {
-  const [cmd, shimId, url] = process.argv.slice(2);
+  const [cmd, shimId, url, extra] = process.argv.slice(2);
   if (cmd === "snapshot" && shimId && url) {
     await captureSnapshot(shimId, url);
   } else if (cmd === "test-local" && shimId) {
-    await testLocal(shimId, url);
+    await testLocal(shimId, url, extra);
   } else if (cmd === "validate-live" && shimId && url) {
     await validateLive(shimId, url);
   } else {
     console.error(
-      "Usage:\n  node dist/shims/dev-harness.js snapshot <shim-id> <url>\n  node dist/shims/dev-harness.js test-local <shim-id>\n  node dist/shims/dev-harness.js validate-live <shim-id> <url>"
+      "Usage:\n  node dist/shims/dev-harness.js snapshot <shim-id> <url>\n  node dist/shims/dev-harness.js test-local <shim-id> [fixture] [url-override]\n  node dist/shims/dev-harness.js validate-live <shim-id> <url>"
     );
     process.exit(1);
   }

@@ -4,6 +4,7 @@ import { extractFromHtml, fetchHtmlBrowser, fetchHtmlHttp } from "./extract.js";
 import { extractLogoCandidateFromHtml } from "./logo.js";
 import { probeUrl } from "./probe.js";
 import { getShimById, SHIMS } from "./shims/registry.js";
+import { splitBroadsheetParams } from "./shims/url-params.js";
 
 const PORT = Number(process.env.PORT || "3000");
 
@@ -79,7 +80,8 @@ app.post<{ Body: { site_url?: string } }>("/extract-logo", async (req, reply) =>
     return reply.code(400).send({ error: "Missing required field: site_url" });
   }
   try {
-    const res = await fetchHtmlHttp(siteUrl);
+    const { cleanUrl } = splitBroadsheetParams(siteUrl);
+    const res = await fetchHtmlHttp(cleanUrl);
     const logoCandidate = extractLogoCandidateFromHtml(res.html, res.finalUrl);
     return { site_url: res.finalUrl, logo_candidate: logoCandidate };
   } catch (err) {

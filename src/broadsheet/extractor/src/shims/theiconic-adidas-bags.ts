@@ -1,5 +1,11 @@
 import type { Browser } from "playwright";
 import type { RawShimItem, SiteShim } from "./types.js";
+import {
+  buildFlexibleTermRegex,
+  escapeRegExp,
+  parseCsvParam,
+  splitBroadsheetParams,
+} from "./url-params.js";
 
 export const theIconicShim: SiteShim = {
   id: "theiconic-catalog",
@@ -7,6 +13,20 @@ export const theIconicShim: SiteShim = {
   matchDomains: ["www.theiconic.com.au", "theiconic.com.au"],
 
   async discoverItems(siteUrl: string, browser: Browser): Promise<RawShimItem[]> {
+    const { cleanUrl, params } = splitBroadsheetParams(siteUrl);
+    const brandFilters = parseCsvParam(params.bs_brand).map(
+      (b) => new RegExp(`\\b${escapeRegExp(b)}\\b`, "i")
+    );
+    const genderFilters = new Set(
+      parseCsvParam(params.bs_gender).map((g) => g.toLowerCase())
+    );
+    const matchFilters = parseCsvParam(params.bs_match).map(buildFlexibleTermRegex);
+    const excludeFilters = parseCsvParam(params.bs_exclude).map(buildFlexibleTermRegex);
+    const requestedPages = Number.parseInt(params.bs_pages || "5", 10);
+    const maxPages = Number.isFinite(requestedPages)
+      ? Math.min(Math.max(requestedPages, 1), 20)
+      : 5;
+
     const context = await browser.newContext({
       userAgent: process.env.USER_AGENT || "Broadsheet/1.0 (Feed Reader)",
     });
@@ -14,8 +34,8 @@ export const theIconicShim: SiteShim = {
     const seen = new Map<string, RawShimItem>();
 
     try {
-      const base = new URL(siteUrl);
-      for (let pageNum = 1; pageNum <= 5; pageNum++) {
+      const base = new URL(cleanUrl);
+      for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
         const target = new URL(base.toString());
         target.searchParams.set("page", String(pageNum));
         const response = await page.goto(target.toString(), {
@@ -39,6 +59,7 @@ export const theIconicShim: SiteShim = {
               name?: string;
               brand?: string;
               category?: string;
+              gender?: string;
               price?: { final?: number };
             }
           > | null = null;
@@ -61,6 +82,8 @@ export const theIconicShim: SiteShim = {
             id: string;
             title: string;
             brand: string;
+            category: string;
+            gender: string;
             price: string;
             url: string;
             imageUrl: string;
@@ -96,6 +119,8 @@ export const theIconicShim: SiteShim = {
               id,
               title,
               brand: product?.brand || "THE ICONIC",
+              category: product?.category || "",
+              gender: product?.gender || "",
               price,
               url: link.href,
               imageUrl,
@@ -122,6 +147,19 @@ export const theIconicShim: SiteShim = {
 
         for (const p of result.products) {
           if (seen.has(p.id)) continue;
+          if (brandFilters.length > 0 && !brandFilters.some((re) => re.test(p.brand))) {
+            continue;
+          }
+          if (genderFilters.size > 0 && !genderFilters.has(p.gender.toLowerCase())) {
+            continue;
+          }
+          const haystack = `${p.category} ${p.title}`;
+          if (matchFilters.length > 0 && !matchFilters.some((re) => re.test(haystack))) {
+            continue;
+          }
+          if (excludeFilters.length > 0 && excludeFilters.some((re) => re.test(haystack))) {
+            continue;
+          }
           seen.set(p.id, {
             guid: `theiconic:${p.id}`,
             canonicalUrl: p.url,

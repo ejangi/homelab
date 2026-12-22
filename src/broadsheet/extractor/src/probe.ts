@@ -2,6 +2,7 @@ import { parseHTML } from "linkedom";
 import { extractFromHtml, fetchHtmlHttp } from "./extract.js";
 import { extractLogoCandidateFromHtml } from "./logo.js";
 import { findShimForUrl } from "./shims/registry.js";
+import { attachBroadsheetParams, splitBroadsheetParams } from "./shims/url-params.js";
 import type { ProbeResponse } from "./shims/types.js";
 
 function looksLikeFeed(contentType: string, body: string): boolean {
@@ -200,18 +201,19 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
   const normalizedUrl = /^https?:\/\//i.test(inputUrl)
     ? inputUrl
     : `https://${inputUrl}`;
+  const { cleanUrl, entries: bsEntries } = splitBroadsheetParams(normalizedUrl);
 
   let initial;
   try {
-    initial = await fetchHtmlHttp(normalizedUrl, 10_000);
+    initial = await fetchHtmlHttp(cleanUrl, 10_000);
   } catch (err) {
     return {
       status: "error",
-      site_url: normalizedUrl,
+      site_url: attachBroadsheetParams(cleanUrl, bsEntries),
       feed_url: null,
       title: normalizedUrl,
       description: null,
-      suggested_shim_id: findShimForUrl(normalizedUrl)?.id ?? null,
+      suggested_shim_id: findShimForUrl(cleanUrl)?.id ?? null,
       logo_candidate: null,
       diagnostics: `Failed to fetch URL: ${err instanceof Error ? err.message : String(err)}`,
     };
@@ -220,7 +222,7 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
   if (initial.status >= 400 && initial.status !== 401 && initial.status !== 402 && initial.status !== 403) {
     return {
       status: "error",
-      site_url: initial.finalUrl,
+      site_url: attachBroadsheetParams(initial.finalUrl, bsEntries),
       feed_url: null,
       title: initial.finalUrl,
       description: null,
@@ -331,7 +333,7 @@ export async function probeUrl(inputUrl: string): Promise<ProbeResponse> {
       new URL(siteUrl).hostname;
     return {
       status: "needs_shim",
-      site_url: siteUrl,
+      site_url: attachBroadsheetParams(siteUrl, bsEntries),
       feed_url: null,
       title: cleanTitle,
       description: pageDescription,
