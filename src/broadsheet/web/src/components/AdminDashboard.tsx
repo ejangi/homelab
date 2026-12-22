@@ -149,11 +149,11 @@ export const AdminDashboard: React.FC = () => {
               <div className="admin-stat-value" style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 {data.lm_studio_reachable ? (
                   <>
-                    <CheckCircle2 size={18} color="#15803d" /> Online
+                    <CheckCircle2 size={18} color="var(--positive)" /> Online
                   </>
                 ) : (
                   <>
-                    <XCircle size={18} color="#c81d25" /> Offline
+                    <XCircle size={18} color="var(--negative)" /> Offline
                   </>
                 )}
               </div>
@@ -163,11 +163,11 @@ export const AdminDashboard: React.FC = () => {
               <div className="admin-stat-value" style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 {data.extractor_reachable ? (
                   <>
-                    <CheckCircle2 size={18} color="#15803d" /> Healthy
+                    <CheckCircle2 size={18} color="var(--positive)" /> Healthy
                   </>
                 ) : (
                   <>
-                    <XCircle size={18} color="#c81d25" /> Unreachable
+                    <XCircle size={18} color="var(--negative)" /> Unreachable
                   </>
                 )}
               </div>
@@ -413,7 +413,7 @@ export const AdminDashboard: React.FC = () => {
                       </td>
                       <td>{f.article_count}</td>
                       <td style={{ fontSize: "0.8rem" }}>{formatBrisbane(f.next_poll_due_at)}</td>
-                      <td style={{ fontSize: "0.8rem", color: f.last_error ? "#c81d25" : "var(--text-muted)" }}>
+                      <td style={{ fontSize: "0.8rem", color: f.last_error ? "var(--negative)" : "var(--text-muted)" }}>
                         {f.last_error ? f.last_error.slice(0, 70) : "OK"}
                       </td>
                       <td>

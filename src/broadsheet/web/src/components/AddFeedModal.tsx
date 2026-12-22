@@ -212,8 +212,8 @@ export const AddFeedModal: React.FC<Props> = ({ onClose, onSubscribed }) => {
             style={{
               padding: 12,
               borderRadius: 10,
-              background: "#fdecee",
-              color: "#991b1b",
+              background: "var(--negative-soft)",
+              color: "var(--negative-text)",
               marginBottom: 12,
             }}
           >
@@ -382,7 +382,7 @@ export const AddFeedModal: React.FC<Props> = ({ onClose, onSubscribed }) => {
                         <strong>{row.probe?.title || row.inputUrl}</strong>
                         {row.state === "probing" && <span className="badge">probing…</span>}
                         {row.state === "subscribed" && (
-                          <span className="badge" style={{ background: "#dcfce7", color: "#166534" }}>
+                          <span className="badge" style={{ background: "var(--positive-soft)", color: "var(--positive-text)" }}>
                             subscribed
                           </span>
                         )}

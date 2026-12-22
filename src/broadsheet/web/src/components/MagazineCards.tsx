@@ -122,7 +122,7 @@ export const MagazineBlockView: React.FC<{
 
   if (block.block_type === "editorial_highlight" && block.articles[0]) {
     const a = block.articles[0];
-    const bg = a.feed_brand_color_hex || "#1E293B";
+    const bg = a.feed_brand_color_hex || "var(--brand-fallback)";
     return (
       <article
         className="highlight-card"
@@ -187,7 +187,7 @@ export const EditorialCard: React.FC<CardActionsProps> = ({
           logoFormat={a.feed_logo_format}
         />
         {a.topics[0] && <span className="badge">{a.topics[0]}</span>}
-        {a.is_paywalled && <Lock size={13} color="#5c5b57" />}
+        {a.is_paywalled && <Lock size={13} color="var(--text-muted)" />}
       </div>
       <h3 className="card-title">{a.title}</h3>
       {cleanPreviewText(a.editorial_blurb || a.summary_raw, 180) && (
@@ -234,7 +234,7 @@ export const CompactArticleRow: React.FC<CardActionsProps> = ({
           logoFormat={a.feed_logo_format}
         />
         {a.topics[0] && <span className="badge">{a.topics[0]}</span>}
-        {a.is_paywalled && <Lock size={12} color="#5c5b57" />}
+        {a.is_paywalled && <Lock size={12} color="var(--text-muted)" />}
       </div>
       <div
         style={{

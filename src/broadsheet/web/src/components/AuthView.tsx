@@ -70,7 +70,7 @@ export const AuthView: React.FC<Props> = ({ inviteToken, onAuthenticated }) => {
       </p>
 
       {error && (
-        <div style={{ padding: 10, borderRadius: 10, background: "#fdecee", color: "#991b1b", marginBottom: 16, fontSize: "0.85rem" }}>
+        <div style={{ padding: 10, borderRadius: 10, background: "var(--negative-soft)", color: "var(--negative-text)", marginBottom: 16, fontSize: "0.85rem" }}>
           {error}
         </div>
       )}

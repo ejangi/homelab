@@ -464,7 +464,7 @@ export const App: React.FC = () => {
 
           <div className="topbar-actions">
             <form className="search-box" onSubmit={handleSearch}>
-              <Search size={14} color="#5c5b57" />
+              <Search size={14} color="var(--text-muted)" />
               <input
                 placeholder="Search stories…"
                 value={searchQuery}
@@ -643,7 +643,7 @@ export const App: React.FC = () => {
 
             <div className="topics-toolbar">
               <div className="search-box" style={{ flex: 1, maxWidth: 320 }}>
-                <Search size={14} color="#5c5b57" />
+                <Search size={14} color="var(--text-muted)" />
                 <input
                   style={{ width: "100%" }}
                   placeholder="Filter topics…"
@@ -724,8 +724,8 @@ export const App: React.FC = () => {
                               <span
                                 className="topic-score-pill"
                                 style={{
-                                  color: score > 0 ? "#15803d" : "#c81d25",
-                                  background: score > 0 ? "#dcfce7" : "#fdecee",
+                                  color: score > 0 ? "var(--positive)" : "var(--negative)",
+                                  background: score > 0 ? "var(--positive-soft)" : "var(--negative-soft)",
                                 }}
                               >
                                 {score > 0 ? `+${score.toFixed(1)}` : score.toFixed(1)}
@@ -828,7 +828,7 @@ export const App: React.FC = () => {
                   <div key={f.feed_id} className="channel-card">
                     <div
                       className="channel-banner"
-                      style={{ background: f.brand_color_hex || "#1E293B", cursor: "pointer" }}
+                      style={{ background: f.brand_color_hex || "var(--brand-fallback)", cursor: "pointer" }}
                       onClick={() => navigate("channels", { channelId: f.feed_id })}
                     >
                       <PublisherMark

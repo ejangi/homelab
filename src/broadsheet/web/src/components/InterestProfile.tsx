@@ -222,8 +222,8 @@ export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPr
           style={{
             padding: "10px 14px",
             borderRadius: 10,
-            background: "#dcfce7",
-            color: "#166534",
+            background: "var(--positive-soft)",
+            color: "var(--positive-text)",
             fontSize: "0.875rem",
             display: "flex",
             justifyContent: "space-between",
@@ -252,9 +252,9 @@ export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPr
             <div style={{ display: "flex", gap: 10 }}>
               {(
                 [
-                  { id: "light", label: "Light", bg: "#ffffff", fg: "#141413" },
-                  { id: "sepia", label: "Sepia", bg: "#f5eedc", fg: "#2b2318" },
-                  { id: "dark", label: "Dark", bg: "#141517", fg: "#e6e7ea" },
+                  { id: "light", label: "Light", bg: "var(--surface)", fg: "var(--text)" },
+                  { id: "sepia", label: "Sepia", bg: "var(--sepia-bg)", fg: "var(--sepia-text)" },
+                  { id: "dark", label: "Dark", bg: "var(--dark-bg)", fg: "var(--dark-text)" },
                 ] as const
               ).map((t) => (
                 <button
@@ -414,7 +414,7 @@ export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPr
                         className="affinity-bar-fill"
                         style={{
                           width: `${Math.max(8, pct)}%`,
-                          background: positive ? "#16a34a" : "#dc2626",
+                          background: positive ? "var(--positive-strong)" : "var(--negative-strong)",
                         }}
                       />
                     </div>
@@ -424,7 +424,7 @@ export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPr
                       minWidth: 52,
                       textAlign: "right",
                       fontSize: "0.85rem",
-                      color: positive ? "#15803d" : "#c81d25",
+                      color: positive ? "var(--positive)" : "var(--negative)",
                     }}
                   >
                     {positive ? `+${aff.score.toFixed(1)}` : aff.score.toFixed(1)}
