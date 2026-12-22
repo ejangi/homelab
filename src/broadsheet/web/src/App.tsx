@@ -14,7 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   newEventId,
@@ -27,6 +27,7 @@ import {
 import { AddFeedModal } from "./components/AddFeedModal";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { BroadsheetLogo } from "./components/BroadsheetLogo";
+import { EditorialStream } from "./components/EditorialStream";
 import { FeedbackButtons } from "./components/FeedbackButtons";
 import { AuthView } from "./components/AuthView";
 import { InterestProfile } from "./components/InterestProfile";
@@ -141,131 +142,6 @@ function loadReaderPrefs(): ReaderPrefs {
   return { theme: "light", fontSize: 19 };
 }
 
-function formatBrisbaneDayLabel(iso: string): string {
-  const fmt = new Intl.DateTimeFormat("en-AU", {
-    timeZone: "Australia/Brisbane",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  const d = new Date(iso);
-  const now = new Date();
-  const yest = new Date(now.getTime() - 86_400_000);
-  const key = fmt.format(d);
-  if (key === fmt.format(now)) return "Today";
-  if (key === fmt.format(yest)) return "Yesterday";
-  return new Intl.DateTimeFormat("en-AU", {
-    timeZone: "Australia/Brisbane",
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  }).format(d);
-}
-
-/**
- * Weaves feature/highlight magazine blocks into a strict reverse-chronological list
- * without ever reordering timestamps, inserting Brisbane day dividers when dates change.
- */
-function composeChronologicalBlocks(articles: ArticleSummaryDto[]): MagazineBlockDto[] {
-  const blocks: MagazineBlockDto[] = [];
-  let i = 0;
-  let compactBuf: ArticleSummaryDto[] = [];
-  let compactDay: string | null = null;
-  let sinceFeature = 0;
-
-  const flushCompact = () => {
-    if (compactBuf.length > 0) {
-      blocks.push({
-        block_type: "compact_list",
-        section_title: compactDay,
-        articles: compactBuf,
-      });
-      compactBuf = [];
-    }
-  };
-
-  while (i < articles.length) {
-    const a = articles[i];
-    const day = formatBrisbaneDayLabel(a.published_at);
-
-    // Flush compact list cleanly on day boundaries
-    if (compactBuf.length > 0 && compactDay !== day) {
-      flushCompact();
-    }
-
-    const isLead = i === 0;
-    const dueForFeature = isLead || sinceFeature >= 5;
-
-    // 1) Hero feature for the very first visual story or high-impact stories every ~8 items
-    if (
-      (isLead || sinceFeature >= 8) &&
-      a.hero_image_eligible &&
-      Boolean(a.image_url) &&
-      (isLead || a.importance_score >= 6 || sinceFeature >= 10)
-    ) {
-      flushCompact();
-      blocks.push({
-        block_type: "hero_full",
-        section_title: day,
-        articles: [a],
-      });
-      i += 1;
-      sinceFeature = 0;
-      continue;
-    }
-
-    // 2) Side-by-side grid pair when two consecutive stories on the same day have good images
-    if (
-      dueForFeature &&
-      i + 1 < articles.length &&
-      a.image_url &&
-      (a.image_width ?? 400) >= 400 &&
-      articles[i + 1].image_url &&
-      (articles[i + 1].image_width ?? 400) >= 400 &&
-      formatBrisbaneDayLabel(articles[i + 1].published_at) === day
-    ) {
-      flushCompact();
-      blocks.push({
-        block_type: "grid_pair",
-        section_title: day,
-        articles: [a, articles[i + 1]],
-      });
-      i += 2;
-      sinceFeature = 0;
-      continue;
-    }
-
-    // 3) Editorial highlight card for a strong image-less story
-    if (
-      dueForFeature &&
-      !a.image_url &&
-      Boolean(a.editorial_blurb || a.summary_raw)
-    ) {
-      flushCompact();
-      blocks.push({
-        block_type: "editorial_highlight",
-        section_title: day,
-        articles: [a],
-      });
-      i += 1;
-      sinceFeature = 0;
-      continue;
-    }
-
-    // 4) Compact row
-    compactDay = day;
-    compactBuf.push(a);
-    sinceFeature += 1;
-    i += 1;
-    if (compactBuf.length >= 5) {
-      flushCompact();
-    }
-  }
-
-  flushCompact();
-  return blocks;
-}
-
 export const App: React.FC = () => {
   const initialRoute = parseLocation();
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(loadReaderPrefs);
@@ -290,7 +166,6 @@ export const App: React.FC = () => {
   const [chronoNextCursor, setChronoNextCursor] = useState<string | null>(null);
   const [chronoHasMore, setChronoHasMore] = useState(false);
   const [chronoLoadingMore, setChronoLoadingMore] = useState(false);
-  const chronoSentinelRef = useRef<HTMLDivElement>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [feeds, setFeeds] = useState<FeedSubscriptionDto[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(
@@ -301,10 +176,12 @@ export const App: React.FC = () => {
   const [channelNextCursor, setChannelNextCursor] = useState<string | null>(null);
   const [channelHasMore, setChannelHasMore] = useState(false);
   const [channelLoadingMore, setChannelLoadingMore] = useState(false);
-  const channelSentinelRef = useRef<HTMLDivElement>(null);
   const [topics, setTopics] = useState<TopicSummaryDto[]>([]);
   const [selectedTopic, setSelectedTopic] = useState<string | null>(initialRoute.topic);
   const [topicArticles, setTopicArticles] = useState<ArticleSummaryDto[]>([]);
+  const [topicNextCursor, setTopicNextCursor] = useState<string | null>(null);
+  const [topicHasMore, setTopicHasMore] = useState(false);
+  const [topicLoadingMore, setTopicLoadingMore] = useState(false);
   const [topicAffinities, setTopicAffinities] = useState<Record<string, number>>({});
   const [feedAffinities, setFeedAffinities] = useState<Record<string, number>>({});
   const [topicFilter, setTopicFilter] = useState("");
@@ -467,8 +344,12 @@ export const App: React.FC = () => {
         if (selectedTopic) {
           const arts = await api.feedTopic(selectedTopic);
           setTopicArticles(arts.articles);
+          setTopicNextCursor(arts.next_cursor);
+          setTopicHasMore(arts.has_more);
         } else {
           setTopicArticles([]);
+          setTopicNextCursor(null);
+          setTopicHasMore(false);
         }
       } else if (tab === "search" && searchQuery.trim()) {
         const res = await api.search(searchQuery.trim());
@@ -568,22 +449,6 @@ export const App: React.FC = () => {
     }
   }, [chronoLoadingMore, chronoHasMore, chronoNextCursor, unreadOnly]);
 
-  useEffect(() => {
-    if (tab !== "chronological" || !chronoHasMore) return;
-    const el = chronoSentinelRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          loadMoreChronological().catch(() => {});
-        }
-      },
-      { rootMargin: "400px" }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [tab, chronoHasMore, loadMoreChronological]);
-
   const loadMoreChannel = useCallback(async () => {
     if (
       !selectedChannel ||
@@ -612,26 +477,24 @@ export const App: React.FC = () => {
     }
   }, [selectedChannel, channelLoadingMore, channelHasMore, channelNextCursor]);
 
-  useEffect(() => {
-    if (tab !== "channels" || !selectedChannel || !channelHasMore) return;
-    const el = channelSentinelRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          loadMoreChannel().catch(() => {});
-        }
-      },
-      { rootMargin: "400px" }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [tab, selectedChannel, channelHasMore, loadMoreChannel]);
-
-  const chronoBlocks = useMemo(
-    () => composeChronologicalBlocks(chronoArticles),
-    [chronoArticles]
-  );
+  const loadMoreTopic = useCallback(async () => {
+    if (!selectedTopic || topicLoadingMore || !topicHasMore || !topicNextCursor) {
+      return;
+    }
+    setTopicLoadingMore(true);
+    try {
+      const data = await api.feedTopic(selectedTopic, false, topicNextCursor);
+      setTopicArticles((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        const next = data.articles.filter((a) => !seen.has(a.id));
+        return [...prev, ...next];
+      });
+      setTopicNextCursor(data.next_cursor);
+      setTopicHasMore(data.has_more);
+    } finally {
+      setTopicLoadingMore(false);
+    }
+  }, [selectedTopic, topicLoadingMore, topicHasMore, topicNextCursor]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1036,17 +899,17 @@ export const App: React.FC = () => {
             ) : topicArticles.length === 0 ? (
               <div className="empty-state">No articles found for this topic.</div>
             ) : (
-              <div className="compact-list">
-                {topicArticles.map((a) => (
-                  <CompactArticleRow
-                    key={a.id}
-                    article={a}
-                    onOpen={handleOpenArticle}
-                    onFeedback={handleFeedback}
-                    onBookmark={handleBookmark}
-                  />
-                ))}
-              </div>
+              <EditorialStream
+                articles={topicArticles}
+                hasMore={topicHasMore}
+                loadingMore={topicLoadingMore}
+                onLoadMore={() => loadMoreTopic().catch(() => {})}
+                onOpen={handleOpenArticle}
+                onOpenId={(id) => openModalArticle(id)}
+                onFeedback={handleFeedback}
+                onBookmark={handleBookmark}
+                endLabel={`End of ${selectedTopic}`}
+              />
             )}
           </>
         )}
@@ -1213,36 +1076,27 @@ export const App: React.FC = () => {
                 All Channels
               </button>
             </div>
-            <div className="compact-list">
-              {channelArticles.map((a) => (
-                <CompactArticleRow
-                  key={a.id}
-                  article={a}
-                  onOpen={handleOpenArticle}
-                  onFeedback={handleFeedback}
-                  onBookmark={handleBookmark}
-                />
-              ))}
-            </div>
-            <div ref={channelSentinelRef} className="chrono-footer">
-              {channelLoadingMore ? (
-                <span className="loading-banner">
-                  <RefreshCw size={15} className="spin" /> Loading earlier stories…
-                </span>
-              ) : channelHasMore ? (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => loadMoreChannel().catch(() => {})}
-                >
-                  Load earlier stories
-                </button>
-              ) : channelArticles.length > 0 ? (
-                <span className="chrono-end-label">
-                  End of channel · {channelArticles.length} stories loaded
-                </span>
-              ) : null}
-            </div>
+            {viewLoading && channelArticles.length === 0 ? (
+              <div className="magazine-stack">
+                <div className="skeleton skeleton-hero" />
+                <div className="skeleton skeleton-row" />
+                <div className="skeleton skeleton-row" />
+              </div>
+            ) : channelArticles.length === 0 ? (
+              <div className="empty-state">No articles found for this channel.</div>
+            ) : (
+              <EditorialStream
+                articles={channelArticles}
+                hasMore={channelHasMore}
+                loadingMore={channelLoadingMore}
+                onLoadMore={() => loadMoreChannel().catch(() => {})}
+                onOpen={handleOpenArticle}
+                onOpenId={(id) => openModalArticle(id)}
+                onFeedback={handleFeedback}
+                onBookmark={handleBookmark}
+                endLabel="End of channel"
+              />
+            )}
           </>
         )}
 
@@ -1268,51 +1122,17 @@ export const App: React.FC = () => {
             ) : chronoArticles.length === 0 ? (
               <div className="empty-state">No articles found.</div>
             ) : (
-              <div className="magazine-stack">
-                {chronoBlocks.map((block, idx) => {
-                  const prevDay = idx > 0 ? chronoBlocks[idx - 1].section_title : null;
-                  const showDayDivider =
-                    idx > 0 &&
-                    Boolean(block.section_title) &&
-                    block.section_title !== prevDay;
-                  return (
-                    <div key={`chrono-${block.block_type}-${idx}`} className="today-block-wrap">
-                      {showDayDivider && (
-                        <div className="today-section-divider">
-                          <h2 className="today-section-title">{block.section_title}</h2>
-                        </div>
-                      )}
-                      <MagazineBlockView
-                        block={block}
-                        onOpen={handleOpenArticle}
-                        onOpenId={(id) => openModalArticle(id)}
-                        onFeedback={handleFeedback}
-                        onBookmark={handleBookmark}
-                      />
-                    </div>
-                  );
-                })}
-
-                <div ref={chronoSentinelRef} className="chrono-footer">
-                  {chronoLoadingMore ? (
-                    <span className="loading-banner">
-                      <RefreshCw size={15} className="spin" /> Loading earlier stories…
-                    </span>
-                  ) : chronoHasMore ? (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => loadMoreChronological().catch(() => {})}
-                    >
-                      Load earlier stories
-                    </button>
-                  ) : (
-                    <span className="chrono-end-label">
-                      End of chronological feed · {chronoArticles.length} stories loaded
-                    </span>
-                  )}
-                </div>
-              </div>
+              <EditorialStream
+                articles={chronoArticles}
+                hasMore={chronoHasMore}
+                loadingMore={chronoLoadingMore}
+                onLoadMore={() => loadMoreChronological().catch(() => {})}
+                onOpen={handleOpenArticle}
+                onOpenId={(id) => openModalArticle(id)}
+                onFeedback={handleFeedback}
+                onBookmark={handleBookmark}
+                endLabel="End of chronological feed"
+              />
             )}
           </>
         )}

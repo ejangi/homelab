@@ -318,8 +318,14 @@ export const api = {
     );
   },
   listTopics: () => apiFetch<TopicSummaryDto[]>("/feed/topics"),
-  feedTopic: (topic: string) =>
-    apiFetch<PaginatedArticlesResponse>(`/feed/topics/${encodeURIComponent(topic)}`),
+  feedTopic: (topic: string, unreadOnly = false, cursor?: string) => {
+    const params = new URLSearchParams();
+    if (unreadOnly) params.set("unread_only", "true");
+    if (cursor) params.set("cursor", cursor);
+    return apiFetch<PaginatedArticlesResponse>(
+      `/feed/topics/${encodeURIComponent(topic)}?${params}`
+    );
+  },
   getArticle: (articleId: string) =>
     apiFetch<ArticleDetailDto>(`/articles/${articleId}`),
   search: (q: string) =>

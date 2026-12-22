@@ -326,6 +326,7 @@ pub async fn feed_topic(
 ) -> AppResult<Json<PaginatedArticlesResponse>> {
     let limit = q.limit.unwrap_or(30).clamp(1, 100);
     let unread_only = q.unread_only.unwrap_or(false);
+    let cursor = q.cursor.as_deref().and_then(decode_cursor);
 
     let rows = sqlx::query(
         r#"
@@ -346,26 +347,40 @@ pub async fn feed_topic(
         WHERE us.is_muted = FALSE
           AND $2 = ANY(a.topics)
           AND ($3 = FALSE OR uas.read_at IS NULL)
-        ORDER BY a.importance_score DESC, a.published_at DESC
-        LIMIT $4
+          AND ($4::timestamptz IS NULL OR (a.published_at, a.id) < ($4, $5))
+        ORDER BY a.published_at DESC, a.id DESC
+        LIMIT $6
         "#,
     )
     .bind(auth.user.id)
     .bind(&topic)
     .bind(unread_only)
-    .bind(limit)
+    .bind(cursor.as_ref().map(|c| c.ts))
+    .bind(cursor.as_ref().map(|c| c.id).unwrap_or(Uuid::nil()))
+    .bind(limit + 1)
     .fetch_all(&state.pool)
     .await?;
 
-    let mut articles: Vec<ArticleSummaryDto> = rows.iter().map(row_to_article_summary).collect();
+    let has_more = rows.len() as i64 > limit;
+    let mut articles: Vec<ArticleSummaryDto> = rows
+        .iter()
+        .take(limit as usize)
+        .map(row_to_article_summary)
+        .collect();
     let cids: Vec<Uuid> = articles.iter().filter_map(|a| a.cluster_id).collect();
     let cmap = load_cluster_siblings_map(&state.pool, &cids).await?;
     attach_cluster_siblings(&mut articles, &cmap);
 
+    let next_cursor = if has_more {
+        articles.last().map(|a| encode_cursor(a.published_at, a.id))
+    } else {
+        None
+    };
+
     Ok(Json(PaginatedArticlesResponse {
         articles,
-        next_cursor: None,
-        has_more: false,
+        next_cursor,
+        has_more,
     }))
 }
 
