@@ -1,10 +1,11 @@
-import { Bookmark, Lock, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Lock } from "lucide-react";
 import React from "react";
 import {
   formatRelativeTime,
   type ArticleSummaryDto,
   type MagazineBlockDto,
 } from "../api/client";
+import { BookmarkButton, FeedbackButtons } from "./FeedbackButtons";
 import { PublisherMark } from "./PublisherMark";
 
 interface CardActionsProps {
@@ -198,28 +199,20 @@ export const EditorialCard: React.FC<CardActionsProps> = ({
         <span>
           {formatRelativeTime(a.published_at)} · {Math.max(1, Math.round(a.expected_read_seconds / 60))}m
         </span>
-        <span style={{ display: "inline-flex", gap: 4 }}>
-          <button
-            className={`btn-ghost action-btn ${a.explicit_feedback > 0 ? "is-liked pop" : ""}`}
-            title="Suggest More"
-            onClick={() => onFeedback(a, a.explicit_feedback > 0 ? 0 : 2)}
-          >
-            <ThumbsUp size={15} fill={a.explicit_feedback > 0 ? "currentColor" : "none"} />
-          </button>
-          <button
-            className={`btn-ghost action-btn ${a.explicit_feedback < 0 ? "is-disliked pop" : ""}`}
-            title="Suggest Less"
-            onClick={() => onFeedback(a, a.explicit_feedback < 0 ? 0 : -2)}
-          >
-            <ThumbsDown size={15} fill={a.explicit_feedback < 0 ? "currentColor" : "none"} />
-          </button>
-          <button
-            className={`btn-ghost action-btn ${a.bookmarked_at ? "is-bookmarked pop" : ""}`}
-            title="Bookmark"
-            onClick={() => onBookmark(a)}
-          >
-            <Bookmark size={15} fill={a.bookmarked_at ? "currentColor" : "none"} />
-          </button>
+        <span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+          <FeedbackButtons
+            variant="compact"
+            size={15}
+            value={a.explicit_feedback}
+            onThumbsUp={() => onFeedback(a, a.explicit_feedback > 0 ? 0 : 2)}
+            onThumbsDown={() => onFeedback(a, a.explicit_feedback < 0 ? 0 : -2)}
+          />
+          <BookmarkButton
+            variant="compact"
+            size={15}
+            bookmarked={Boolean(a.bookmarked_at)}
+            onToggle={() => onBookmark(a)}
+          />
         </span>
       </div>
     </div>
@@ -267,27 +260,19 @@ export const CompactArticleRow: React.FC<CardActionsProps> = ({
       >
         <span>{formatRelativeTime(a.published_at)}</span>
         <span>{Math.max(1, Math.round(a.expected_read_seconds / 60))} min</span>
-        <button
-          className={`btn-ghost action-btn ${a.explicit_feedback > 0 ? "is-liked pop" : ""}`}
-          title="Suggest More"
-          onClick={() => onFeedback(a, a.explicit_feedback > 0 ? 0 : 2)}
-        >
-          <ThumbsUp size={14} fill={a.explicit_feedback > 0 ? "currentColor" : "none"} />
-        </button>
-        <button
-          className={`btn-ghost action-btn ${a.explicit_feedback < 0 ? "is-disliked pop" : ""}`}
-          title="Suggest Less"
-          onClick={() => onFeedback(a, a.explicit_feedback < 0 ? 0 : -2)}
-        >
-          <ThumbsDown size={14} fill={a.explicit_feedback < 0 ? "currentColor" : "none"} />
-        </button>
-        <button
-          className={`btn-ghost action-btn ${a.bookmarked_at ? "is-bookmarked pop" : ""}`}
-          title="Bookmark"
-          onClick={() => onBookmark(a)}
-        >
-          <Bookmark size={14} fill={a.bookmarked_at ? "currentColor" : "none"} />
-        </button>
+        <FeedbackButtons
+          variant="compact"
+          size={14}
+          value={a.explicit_feedback}
+          onThumbsUp={() => onFeedback(a, a.explicit_feedback > 0 ? 0 : 2)}
+          onThumbsDown={() => onFeedback(a, a.explicit_feedback < 0 ? 0 : -2)}
+        />
+        <BookmarkButton
+          variant="compact"
+          size={14}
+          bookmarked={Boolean(a.bookmarked_at)}
+          onToggle={() => onBookmark(a)}
+        />
       </div>
     </div>
     {a.image_url && <img className="compact-thumb" src={a.image_url} alt={a.title} loading="lazy" />}

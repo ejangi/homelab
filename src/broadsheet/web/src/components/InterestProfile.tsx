@@ -4,13 +4,12 @@ import {
   Plus,
   RotateCcw,
   Save,
-  ThumbsDown,
-  ThumbsUp,
   Trash2,
   X,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
 import { api, type AffinityDto, type ProfileMemoryResponse } from "../api/client";
+import { FeedbackButtons } from "./FeedbackButtons";
 import type { ReaderPrefs } from "./ReaderModal";
 
 interface Props {
@@ -430,23 +429,19 @@ export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPr
                   >
                     {positive ? `+${aff.score.toFixed(1)}` : aff.score.toFixed(1)}
                   </strong>
-                  <div style={{ display: "inline-flex", gap: 4 }}>
+                  <div style={{ display: "inline-flex", gap: 5, alignItems: "center" }}>
+                    <FeedbackButtons
+                      variant="surface"
+                      size={14}
+                      value={aff.score}
+                      upTitle="Boost (+1)"
+                      downTitle="Demote (-1)"
+                      onThumbsUp={() => handleAdjustAffinity(aff, 1)}
+                      onThumbsDown={() => handleAdjustAffinity(aff, -1)}
+                    />
                     <button
-                      className="btn-ghost action-btn"
-                      title="Boost (+1)"
-                      onClick={() => handleAdjustAffinity(aff, 1)}
-                    >
-                      <ThumbsUp size={14} />
-                    </button>
-                    <button
-                      className="btn-ghost action-btn"
-                      title="Demote (-1)"
-                      onClick={() => handleAdjustAffinity(aff, -1)}
-                    >
-                      <ThumbsDown size={14} />
-                    </button>
-                    <button
-                      className="btn-ghost action-btn"
+                      type="button"
+                      className="action-btn action-btn-surface"
                       title="Remove affinity"
                       onClick={() => handleDeleteAffinity(aff)}
                     >

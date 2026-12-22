@@ -9,8 +9,6 @@ import {
   Search,
   Shield,
   Sparkles,
-  ThumbsDown,
-  ThumbsUp,
   Trash2,
   User,
   Volume2,
@@ -28,6 +26,7 @@ import {
 } from "./api/client";
 import { AddFeedModal } from "./components/AddFeedModal";
 import { AdminDashboard } from "./components/AdminDashboard";
+import { FeedbackButtons } from "./components/FeedbackButtons";
 import { AuthView } from "./components/AuthView";
 import { InterestProfile } from "./components/InterestProfile";
 import { CompactArticleRow, MagazineBlockView } from "./components/MagazineCards";
@@ -598,22 +597,15 @@ export const App: React.FC = () => {
                           </div>
                           {topicName && (
                             <div className="today-section-actions">
-                              <button
-                                type="button"
-                                className={`icon-btn ${topicScore > 0 ? "active-up" : ""}`}
-                                title={`More ${topicName}`}
-                                onClick={() => boostTopic(1.5)}
-                              >
-                                <ThumbsUp size={15} fill={topicScore > 0 ? "currentColor" : "none"} />
-                              </button>
-                              <button
-                                type="button"
-                                className={`icon-btn ${topicScore < 0 ? "active-down" : ""}`}
-                                title={`Less ${topicName}`}
-                                onClick={() => boostTopic(-1.5)}
-                              >
-                                <ThumbsDown size={15} fill={topicScore < 0 ? "currentColor" : "none"} />
-                              </button>
+                              <FeedbackButtons
+                                variant="surface"
+                                size={15}
+                                value={topicScore}
+                                upTitle={`More ${topicName}`}
+                                downTitle={`Less ${topicName}`}
+                                onThumbsUp={() => boostTopic(1.5)}
+                                onThumbsDown={() => boostTopic(-1.5)}
+                              />
                               <button
                                 type="button"
                                 className="today-section-more"
@@ -742,20 +734,15 @@ export const App: React.FC = () => {
                           </div>
                         </button>
                         <div className="topic-card-actions">
-                          <button
-                            className={`btn-ghost action-btn ${score > 0 ? "is-liked pop" : ""}`}
-                            title={`More ${t.topic}`}
-                            onClick={() => boost(2)}
-                          >
-                            <ThumbsUp size={15} fill={score > 0 ? "currentColor" : "none"} />
-                          </button>
-                          <button
-                            className={`btn-ghost action-btn ${score < 0 ? "is-disliked pop" : ""}`}
-                            title={`Less ${t.topic}`}
-                            onClick={() => boost(-2)}
-                          >
-                            <ThumbsDown size={15} fill={score < 0 ? "currentColor" : "none"} />
-                          </button>
+                          <FeedbackButtons
+                            variant="surface"
+                            size={15}
+                            value={score}
+                            upTitle={`More ${t.topic}`}
+                            downTitle={`Less ${t.topic}`}
+                            onThumbsUp={() => boost(2)}
+                            onThumbsDown={() => boost(-2)}
+                          />
                         </div>
                       </div>
                     );
@@ -780,22 +767,15 @@ export const App: React.FC = () => {
                     api.adjustAffinity("topic", selectedTopic, delta).catch(() => {});
                   };
                   return (
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <button
-                        className={`btn-ghost action-btn ${score > 0 ? "is-liked pop" : ""}`}
-                        title={`More ${selectedTopic}`}
-                        onClick={() => boost(2)}
-                      >
-                        <ThumbsUp size={16} fill={score > 0 ? "currentColor" : "none"} />
-                      </button>
-                      <button
-                        className={`btn-ghost action-btn ${score < 0 ? "is-disliked pop" : ""}`}
-                        title={`Less ${selectedTopic}`}
-                        onClick={() => boost(-2)}
-                      >
-                        <ThumbsDown size={16} fill={score < 0 ? "currentColor" : "none"} />
-                      </button>
-                    </span>
+                    <FeedbackButtons
+                      variant="surface"
+                      size={16}
+                      value={score}
+                      upTitle={`More ${selectedTopic}`}
+                      downTitle={`Less ${selectedTopic}`}
+                      onThumbsUp={() => boost(2)}
+                      onThumbsDown={() => boost(-2)}
+                    />
                   );
                 })()}
               </div>

@@ -1,11 +1,8 @@
 import {
-  Bookmark,
   ExternalLink,
   ListChecks,
   Lock,
   Share2,
-  ThumbsDown,
-  ThumbsUp,
   X,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
@@ -15,6 +12,7 @@ import {
   newEventId,
   type ArticleDetailDto,
 } from "../api/client";
+import { BookmarkButton, FeedbackButtons } from "./FeedbackButtons";
 import { PublisherMark } from "./PublisherMark";
 
 export interface ReaderPrefs {
@@ -275,36 +273,19 @@ export const ReaderModal: React.FC<Props> = ({
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             {article && (
               <>
-                <button
-                  className={`btn-ghost action-btn ${article.explicit_feedback > 0 ? "is-liked pop" : ""}`}
-                  title="Suggest More"
-                  onClick={() => handleFeedback(article.explicit_feedback > 0 ? 0 : 2)}
-                >
-                  <ThumbsUp
-                    size={16}
-                    fill={article.explicit_feedback > 0 ? "currentColor" : "none"}
-                  />
-                </button>
-                <button
-                  className={`btn-ghost action-btn ${article.explicit_feedback < 0 ? "is-disliked pop" : ""}`}
-                  title="Suggest Less"
-                  onClick={() => handleFeedback(article.explicit_feedback < 0 ? 0 : -2)}
-                >
-                  <ThumbsDown
-                    size={16}
-                    fill={article.explicit_feedback < 0 ? "currentColor" : "none"}
-                  />
-                </button>
-                <button
-                  className={`btn-ghost action-btn ${article.bookmarked_at ? "is-bookmarked pop" : ""}`}
-                  title="Bookmark"
-                  onClick={handleBookmark}
-                >
-                  <Bookmark
-                    size={16}
-                    fill={article.bookmarked_at ? "currentColor" : "none"}
-                  />
-                </button>
+                <FeedbackButtons
+                  variant="surface"
+                  size={15}
+                  value={article.explicit_feedback}
+                  onThumbsUp={() => handleFeedback(article.explicit_feedback > 0 ? 0 : 2)}
+                  onThumbsDown={() => handleFeedback(article.explicit_feedback < 0 ? 0 : -2)}
+                />
+                <BookmarkButton
+                  variant="surface"
+                  size={15}
+                  bookmarked={Boolean(article.bookmarked_at)}
+                  onToggle={handleBookmark}
+                />
                 <button className="btn" title="Copy link" onClick={handleShare}>
                   <Share2 size={15} />
                   {copied && <span style={{ fontSize: "0.75rem" }}>Copied</span>}
