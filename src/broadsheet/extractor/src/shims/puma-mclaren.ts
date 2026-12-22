@@ -93,7 +93,7 @@ export const pumaMclarenShim: SiteShim = {
     const items: RawShimItem[] = [];
     const baseUrl = new URL(siteUrl);
     const context = await browser.newContext({
-      userAgent: process.env.USER_AGENT || "Mozilla/5.0 (compatible; BroadsheetBot/1.0)",
+      userAgent: process.env.USER_AGENT || "Broadsheet/1.0 (Feed Reader)",
     });
     const page = await context.newPage();
 
@@ -178,7 +178,7 @@ export const pumaMclarenShim: SiteShim = {
 
   async extractArticle(articleUrl: string, browser: Browser): Promise<ExtractedArticle> {
     const context = await browser.newContext({
-      userAgent: process.env.USER_AGENT || "Mozilla/5.0 (compatible; BroadsheetBot/1.0)",
+      userAgent: process.env.USER_AGENT || "Broadsheet/1.0 (Feed Reader)",
     });
     const page = await context.newPage();
 

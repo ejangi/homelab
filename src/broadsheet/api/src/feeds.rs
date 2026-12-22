@@ -577,7 +577,10 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
             })
             .collect()
     } else if let Some(ref f_url) = feed_url {
-        let mut req = state.http.get(f_url);
+        let mut req = state.http.get(f_url).header(
+            reqwest::header::ACCEPT,
+            "application/atom+xml, application/rss+xml, application/feed+json, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5",
+        );
         if let Some(ref e) = etag {
             req = req.header("If-None-Match", e);
         }
@@ -601,7 +604,24 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
             return Ok(0);
         }
         if !resp.status().is_success() {
-            let err_msg = format!("HTTP {} polling {}", resp.status(), f_url);
+            let status = resp.status();
+            let version = resp.version();
+            let server = resp.headers().get("server").and_then(|v| v.to_str().ok()).unwrap_or("");
+            let cf_mitigated = resp.headers().get("cf-mitigated").and_then(|v| v.to_str().ok()).unwrap_or("");
+            let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).unwrap_or("");
+            let cf_ray = resp.headers().get("cf-ray").and_then(|v| v.to_str().ok()).unwrap_or("");
+            warn!(
+                feed_id = %feed_id,
+                url = %f_url,
+                %status,
+                ?version,
+                server,
+                cf_mitigated,
+                retry_after,
+                cf_ray,
+                "Non-2xx response polling feed"
+            );
+            let err_msg = format!("HTTP {} polling {}", status, f_url);
             mark_feed_error(&state.pool, feed_id, &err_msg).await;
             return Err(anyhow::anyhow!(err_msg));
         }

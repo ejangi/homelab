@@ -5,7 +5,7 @@ import type { Browser } from "playwright";
 import type { ExtractedArticle } from "./shims/types.js";
 
 const DEFAULT_UA =
-  process.env.USER_AGENT || "Mozilla/5.0 (compatible; BroadsheetBot/1.0)";
+  process.env.USER_AGENT || "Broadsheet/1.0 (Feed Reader)";
 const REQUEST_TIMEOUT_MS = Number(process.env.REQUEST_TIMEOUT_MS || "15000");
 
 const TRACKING_PARAMS = new Set([

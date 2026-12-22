@@ -83,7 +83,7 @@ async function fetchPageHtml(
   if (fetchMode === "http") {
     const res = await fetch(targetUrl, {
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; BroadsheetBot/1.0)",
+        "User-Agent": process.env.USER_AGENT || "Broadsheet/1.0 (Feed Reader)",
         Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
       },
       redirect: "follow",

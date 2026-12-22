@@ -18,7 +18,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 imagesize = "0.13"
 rand = "0.8"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "deflate"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "native-tls-alpn", "http2", "gzip", "deflate", "brotli"] }
 roxmltree = "0.20"
 schemars = "0.8"
 serde = { version = "1", features = ["derive"] }

@@ -8,7 +8,7 @@ export const theIconicShim: SiteShim = {
 
   async discoverItems(siteUrl: string, browser: Browser): Promise<RawShimItem[]> {
     const context = await browser.newContext({
-      userAgent: process.env.USER_AGENT || "Mozilla/5.0 (compatible; BroadsheetBot/1.0)",
+      userAgent: process.env.USER_AGENT || "Broadsheet/1.0 (Feed Reader)",
     });
     const page = await context.newPage();
     const seen = new Map<string, RawShimItem>();

@@ -257,9 +257,14 @@ async fn main() -> anyhow::Result<()> {
 }
 
 fn build_state(config: Arc<Config>, pool: sqlx::PgPool) -> anyhow::Result<AppState> {
+    let user_agent = std::env::var("USER_AGENT")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Broadsheet/1.0 (Feed Reader)".to_string());
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
-        .user_agent("Mozilla/5.0 (compatible; BroadsheetBot/1.0)")
+        .user_agent(user_agent)
         .build()?;
     let webauthn = auth::build_webauthn(&config)?;
 
