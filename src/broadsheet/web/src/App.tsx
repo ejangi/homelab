@@ -269,6 +269,8 @@ export const App: React.FC = () => {
       const nextUrl = buildRoutePath(nextTab, opts);
       if (window.location.pathname + window.location.search !== nextUrl) {
         window.history.pushState({}, "", nextUrl);
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
       }
       setTab(nextTab);
       if (nextTab === "channels") {
