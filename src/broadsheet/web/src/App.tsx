@@ -1,4 +1,5 @@
 import {
+  ArrowUp,
   ChevronDown,
   Clock,
   Compass,
@@ -35,6 +36,7 @@ import { AuthView } from "./components/AuthView";
 import { InterestProfile } from "./components/InterestProfile";
 import { CompactArticleRow, MagazineBlockView } from "./components/MagazineCards";
 import { PublisherMark } from "./components/PublisherMark";
+import { PullToRefreshIndicator, usePullToRefresh } from "./components/PullToRefresh";
 import { ReaderModal, stripTrackingParams, type ReaderPrefs } from "./components/ReaderModal";
 
 type Tab = "today" | "topics" | "channels" | "chronological" | "profile" | "admin" | "search";
@@ -124,6 +126,14 @@ function buildRoutePath(
 }
 
 const READER_PREFS_KEY = "broadsheet_reader_prefs";
+const UPDATE_POLL_INTERVAL_MS = 30 * 60 * 1000;
+const RESUME_REFRESH_STALE_MS = 5 * 60 * 1000;
+
+const THEME_META_COLORS: Record<ReaderPrefs["theme"], string> = {
+  light: "#f6f5f2",
+  sepia: "#f1e7d0",
+  dark: "#0f1012",
+};
 
 function loadReaderPrefs(): ReaderPrefs {
   try {
@@ -149,6 +159,10 @@ export const App: React.FC = () => {
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(loadReaderPrefs);
   useEffect(() => {
     document.documentElement.dataset.theme = readerPrefs.theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute("content", THEME_META_COLORS[readerPrefs.theme]);
+    }
   }, [readerPrefs.theme]);
   const updateReaderPrefs = useCallback((next: ReaderPrefs) => {
     setReaderPrefs(next);
@@ -194,9 +208,17 @@ export const App: React.FC = () => {
   const [openArticleId, setOpenArticleId] = useState<string | null>(initialRoute.articleId);
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [viewLoading, setViewLoading] = useState(true);
+  const [backgroundRefreshing, setBackgroundRefreshing] = useState(false);
+  const [pendingNewCount, setPendingNewCount] = useState(0);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const lastFetchedAtRef = useRef<number>(Date.now());
+  const knownArticleIdsRef = useRef<Set<string>>(new Set());
+  const openArticleIdRef = useRef<string | null>(openArticleId);
+  const showAddFeedRef = useRef<boolean>(showAddFeed);
+  openArticleIdRef.current = openArticleId;
+  showAddFeedRef.current = showAddFeed;
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -302,6 +324,9 @@ export const App: React.FC = () => {
         ]);
         setTodayBlocks(data.blocks);
         setRerankedByLlm(data.reranked_by_llm);
+        knownArticleIdsRef.current = new Set(
+          data.blocks.flatMap((b) => b.articles.map((a) => a.id))
+        );
         if (mem) {
           const map: Record<string, number> = {};
           for (const a of mem.affinities) {
@@ -314,6 +339,7 @@ export const App: React.FC = () => {
         setChronoArticles(data.articles);
         setChronoNextCursor(data.next_cursor);
         setChronoHasMore(data.has_more);
+        knownArticleIdsRef.current = new Set(data.articles.map((a) => a.id));
       } else if (tab === "channels") {
         const [list, mem] = await Promise.all([
           api.listFeeds(),
@@ -335,6 +361,7 @@ export const App: React.FC = () => {
             setChannelArticles(ch.articles);
             setChannelNextCursor(ch.next_cursor);
             setChannelHasMore(ch.has_more);
+            knownArticleIdsRef.current = new Set(ch.articles.map((a) => a.id));
           } else {
             setChannelArticles([]);
             setChannelNextCursor(null);
@@ -359,6 +386,7 @@ export const App: React.FC = () => {
           setTopicArticles(arts.articles);
           setTopicNextCursor(arts.next_cursor);
           setTopicHasMore(arts.has_more);
+          knownArticleIdsRef.current = new Set(arts.articles.map((a) => a.id));
         } else {
           setTopicArticles([]);
           setTopicNextCursor(null);
@@ -368,14 +396,124 @@ export const App: React.FC = () => {
         const res = await api.search(searchQuery.trim());
         setSearchResults(res.articles);
       }
+      lastFetchedAtRef.current = Date.now();
+      setPendingNewCount(0);
     } finally {
       setViewLoading(false);
     }
   }, [user, tab, unreadOnly, selectedChannelId, selectedTopic, searchQuery]);
 
   useEffect(() => {
+    setPendingNewCount(0);
     loadCurrentView().catch(() => {});
   }, [loadCurrentView]);
+
+  const checkForNewItems = useCallback(async () => {
+    if (!user || document.visibilityState === "hidden") return;
+    try {
+      let fetchedIds: string[] = [];
+      if (tab === "today") {
+        const data = await api.feedToday();
+        fetchedIds = Array.from(
+          new Set(data.blocks.flatMap((b) => b.articles.map((a) => a.id)))
+        );
+      } else if (tab === "chronological") {
+        const data = await api.feedChronological(unreadOnly);
+        fetchedIds = data.articles.map((a) => a.id);
+      } else if (tab === "channels" && selectedChannelId) {
+        const data = await api.feedChannel(selectedChannelId, false);
+        fetchedIds = data.articles.map((a) => a.id);
+      } else if (tab === "topics" && selectedTopic) {
+        const data = await api.feedTopic(selectedTopic);
+        fetchedIds = data.articles.map((a) => a.id);
+      } else {
+        const data = await api.feedChronological(false);
+        fetchedIds = data.articles.map((a) => a.id);
+      }
+
+      if (knownArticleIdsRef.current.size === 0) {
+        knownArticleIdsRef.current = new Set(fetchedIds);
+        return;
+      }
+
+      let newCount = 0;
+      for (const id of fetchedIds) {
+        if (!knownArticleIdsRef.current.has(id)) {
+          newCount += 1;
+        }
+      }
+      if (newCount > 0) {
+        setPendingNewCount(newCount);
+      }
+    } catch {
+      // ignore transient background check errors
+    }
+  }, [user, tab, unreadOnly, selectedChannelId, selectedTopic]);
+
+  const refreshCurrentView = useCallback(async () => {
+    setPendingNewCount(0);
+    await loadCurrentView();
+  }, [loadCurrentView]);
+
+  const handleApplyNewItems = useCallback(() => {
+    setPendingNewCount(0);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    setBackgroundRefreshing(true);
+    loadCurrentView()
+      .catch(() => {})
+      .finally(() => setBackgroundRefreshing(false));
+  }, [loadCurrentView]);
+
+  // Periodic 30-minute background update check
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setInterval(() => {
+      checkForNewItems().catch(() => {});
+    }, UPDATE_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [user, checkForNewItems]);
+
+  // Auto-refresh (or show update pill) when returning from hibernation / background
+  useEffect(() => {
+    if (!user) return;
+
+    const handleResume = () => {
+      if (document.visibilityState !== "visible") return;
+      const elapsed = Date.now() - lastFetchedAtRef.current;
+      if (elapsed < RESUME_REFRESH_STALE_MS) return;
+
+      const modalOpen = Boolean(openArticleIdRef.current || showAddFeedRef.current);
+      const isFeedTab =
+        tab === "today" || tab === "chronological" || tab === "topics" || tab === "channels";
+
+      if (!modalOpen && isFeedTab && window.scrollY < 120) {
+        setBackgroundRefreshing(true);
+        loadCurrentView()
+          .catch(() => {})
+          .finally(() => setBackgroundRefreshing(false));
+      } else {
+        checkForNewItems().catch(() => {});
+      }
+    };
+
+    const handlePageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        handleResume();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, [user, tab, loadCurrentView, checkForNewItems]);
+
+  const pullToRefresh = usePullToRefresh(
+    Boolean(user && !openArticleId && !showAddFeed && !moreMenuOpen),
+    refreshCurrentView
+  );
 
   const handleOpenArticle = (a: ArticleSummaryDto) => {
     if (a.is_paywalled) {
@@ -723,7 +861,43 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      <main className="main-container">
+      <PullToRefreshIndicator
+        pullDistance={pullToRefresh.pullDistance}
+        isPulling={pullToRefresh.isPulling}
+        isRefreshing={pullToRefresh.isRefreshing || backgroundRefreshing}
+        isArmed={pullToRefresh.isArmed}
+      />
+
+      {pendingNewCount > 0 && !pullToRefresh.isRefreshing && !backgroundRefreshing && (
+        <div className="new-items-pill-wrap" role="status" aria-live="polite">
+          <button
+            type="button"
+            className="new-items-pill"
+            onClick={handleApplyNewItems}
+          >
+            <ArrowUp size={14} />
+            <span>
+              {pendingNewCount === 1
+                ? "1 new story"
+                : `${pendingNewCount} new stories`}
+            </span>
+          </button>
+        </div>
+      )}
+
+      <main
+        className="main-container"
+        style={
+          pullToRefresh.pullDistance > 0
+            ? {
+                transform: `translate3d(0, ${Math.round(pullToRefresh.pullDistance * 0.55)}px, 0)`,
+                transition: pullToRefresh.isPulling
+                  ? "none"
+                  : "transform 0.25s cubic-bezier(0.22, 1, 0.36, 1)",
+              }
+            : undefined
+        }
+      >
         {tab === "today" && (
           <>
             <div className="section-header">
