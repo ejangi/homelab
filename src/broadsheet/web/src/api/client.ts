@@ -101,6 +101,8 @@ export interface ArticleDetailDto extends ArticleSummaryDto {
 
 export interface MagazineBlockDto {
   block_type: "hero_full" | "grid_pair" | "compact_list" | "editorial_highlight";
+  section_title?: string | null;
+  section_topic?: string | null;
   articles: ArticleSummaryDto[];
 }
 

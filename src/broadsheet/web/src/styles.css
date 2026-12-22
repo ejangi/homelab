@@ -1223,3 +1223,84 @@ button {
   letter-spacing: 0.05em;
   color: var(--text-muted);
 }
+
+/* Today Section Dividers */
+.today-block-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.today-section-divider {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 2px solid var(--text);
+}
+
+.today-section-divider.first {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.today-section-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.today-section-title,
+.today-section-title-btn {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.today-section-title-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  transition: color 0.12s ease;
+}
+
+.today-section-title-btn:hover {
+  color: var(--accent);
+}
+
+.today-section-hint {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.today-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.today-section-more {
+  border: none;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.today-section-more:hover {
+  background: rgba(200, 29, 37, 0.08);
+}

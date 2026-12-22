@@ -233,16 +233,16 @@ pub async fn feed_today(
 
     let cluster_ids: Vec<Uuid> = ranked.iter().filter_map(|(_, _, a)| a.cluster_id).collect();
     let cmap = load_cluster_siblings_map(&state.pool, &cluster_ids).await?;
-    let mut articles: Vec<(i32, ArticleSummaryDto)> = ranked
+    let mut articles: Vec<(f64, i32, ArticleSummaryDto)> = ranked
         .into_iter()
-        .map(|(_, cc, mut a)| {
+        .map(|(score, cc, mut a)| {
             attach_cluster_siblings(std::slice::from_mut(&mut a), &cmap);
-            (cc, a)
+            (score, cc, a)
         })
         .collect();
 
     // Optional Gemma 4 Top-15 Re-Rank
-    let plain_list: Vec<ArticleSummaryDto> = articles.iter().map(|(_, a)| a.clone()).collect();
+    let plain_list: Vec<ArticleSummaryDto> = articles.iter().map(|(_, _, a)| a.clone()).collect();
     let mut reranked_by_llm = false;
     if let Some(leads) = try_llm_rerank(&state, auth.user.id, &plain_list).await {
         if !leads.is_empty() {
@@ -257,26 +257,48 @@ pub async fn feed_today(
 
             let mut promoted = Vec::new();
             let mut rest = Vec::new();
-            for (cc, mut a) in articles {
+            for (score, cc, mut a) in articles {
                 if let Some(&idx) = lead_order.get(&a.id) {
                     if let Some(Some(b)) = badge_map.get(&a.id) {
                         a.reason_badge = Some(b.clone());
                     }
-                    promoted.push((idx, cc, a));
+                    promoted.push((idx, score, cc, a));
                 } else {
-                    rest.push((cc, a));
+                    rest.push((score, cc, a));
                 }
             }
-            promoted.sort_by_key(|(idx, _, _)| *idx);
+            promoted.sort_by_key(|(idx, _, _, _)| *idx);
             articles = promoted
                 .into_iter()
-                .map(|(_, cc, a)| (cc, a))
+                .map(|(_, score, cc, a)| (score, cc, a))
                 .chain(rest)
                 .collect();
         }
     }
 
-    let blocks = compose_magazine_blocks(articles);
+    // Load user's decayed topic affinities so topic sections are ordered from most enjoyed to least
+    let affinity_rows = sqlx::query(
+        r#"
+        SELECT
+            entity_value,
+            score * exp(-(ln(2.0)/14.0) * EXTRACT(EPOCH FROM (now() - last_updated_at)) / 86400.0) AS decayed_score
+        FROM broadsheet_user_affinities
+        WHERE user_id = $1 AND entity_type = 'topic'
+        "#,
+    )
+    .bind(auth.user.id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let mut topic_affinities: HashMap<String, f64> = HashMap::new();
+    for r in affinity_rows {
+        let topic: String = r.get("entity_value");
+        let score: f64 = r.get("decayed_score");
+        topic_affinities.insert(topic, score);
+    }
+
+    let blocks = compose_sectioned_today_blocks(articles, &topic_affinities);
 
     Ok(Json(TodayFeedResponse {
         generated_at: Utc::now(),
@@ -285,35 +307,163 @@ pub async fn feed_today(
     }))
 }
 
+/// Editorial Sectioned Today Composer:
+/// 1) "For You" lead section (up to 6 top stories, max 2 per topic, full Hero + Grid + Compact)
+/// 2) Topic Spotlight sections (topics with >= 2 unread stories, ordered by user topic affinity + relevance)
+/// 3) "More Stories" catch-all for remaining single-story topics or uncategorized items
+pub fn compose_sectioned_today_blocks(
+    pool: Vec<(f64, i32, ArticleSummaryDto)>,
+    topic_affinities: &HashMap<String, f64>,
+) -> Vec<MagazineBlockDto> {
+    if pool.is_empty() {
+        return Vec::new();
+    }
+
+    // 1. Pick "For You" leads (up to 6 stories, max 2 per primary topic so no single beat dominates)
+    let mut for_you: Vec<(i32, ArticleSummaryDto)> = Vec::new();
+    let mut for_you_topic_counts: HashMap<String, usize> = HashMap::new();
+    let mut remaining: Vec<(f64, i32, ArticleSummaryDto)> = Vec::new();
+
+    for (score, cc, art) in pool {
+        if for_you.len() < 6 {
+            let primary = art.topics.first().cloned().unwrap_or_default();
+            let count = if primary.is_empty() {
+                0
+            } else {
+                *for_you_topic_counts.get(&primary).unwrap_or(&0)
+            };
+            if count < 2 {
+                if !primary.is_empty() {
+                    *for_you_topic_counts.entry(primary).or_insert(0) += 1;
+                }
+                for_you.push((cc, art));
+                continue;
+            }
+        }
+        remaining.push((score, cc, art));
+    }
+
+    let mut blocks = compose_magazine_blocks(
+        for_you,
+        Some("For You".to_string()),
+        None,
+        true,
+    );
+
+    // 2. Group remaining stories by primary topic
+    let mut by_topic: HashMap<String, Vec<(f64, i32, ArticleSummaryDto)>> = HashMap::new();
+    let mut uncategorized: Vec<(f64, i32, ArticleSummaryDto)> = Vec::new();
+
+    for item in remaining {
+        if let Some(topic) = item.2.topics.first().cloned() {
+            by_topic.entry(topic).or_default().push(item);
+        } else {
+            uncategorized.push(item);
+        }
+    }
+
+    // Separate topics with >= 2 stories into named sections; 1-story topics go to "More Stories"
+    let mut topic_sections: Vec<(f64, String, Vec<(f64, i32, ArticleSummaryDto)>)> = Vec::new();
+    let mut more_stories: Vec<(f64, i32, ArticleSummaryDto)> = uncategorized;
+
+    for (topic, mut items) in by_topic {
+        items.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        if items.len() < 2 {
+            more_stories.extend(items);
+            continue;
+        }
+        let affinity = *topic_affinities.get(&topic).unwrap_or(&0.0);
+        let avg_score = items.iter().take(5).map(|(s, _, _)| *s).sum::<f64>()
+            / (items.len().min(5) as f64);
+        let max_score = items.first().map(|(s, _, _)| *s).unwrap_or(0.0);
+        // Strong weight on explicit/implicit topic affinity so favorite topics appear first
+        // and downvoted topics sink to the bottom.
+        let section_rank =
+            3.0 * (affinity / 3.0).tanh() + 0.35 * avg_score + 0.15 * max_score;
+        topic_sections.push((section_rank, topic, items));
+    }
+
+    topic_sections.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.1.cmp(&b.1))
+    });
+
+    for (_rank, topic, items) in topic_sections {
+        let section_pool: Vec<(i32, ArticleSummaryDto)> = items
+            .into_iter()
+            .take(5)
+            .map(|(_, cc, a)| (cc, a))
+            .collect();
+        let section_blocks = compose_magazine_blocks(
+            section_pool,
+            Some(topic.clone()),
+            Some(topic),
+            false,
+        );
+        blocks.extend(section_blocks);
+    }
+
+    // 3. Catch-all "More Stories" section for remaining single-story topics / uncategorized items
+    if !more_stories.is_empty() {
+        more_stories.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let more_pool: Vec<(i32, ArticleSummaryDto)> = more_stories
+            .into_iter()
+            .take(12)
+            .map(|(_, cc, a)| (cc, a))
+            .collect();
+        let more_blocks = compose_magazine_blocks(
+            more_pool,
+            Some("More Stories".to_string()),
+            None,
+            false,
+        );
+        blocks.extend(more_blocks);
+    }
+
+    blocks
+}
+
 /// Deterministic Magazine Layout Composer (Section 7.3)
-pub fn compose_magazine_blocks(mut pool: Vec<(i32, ArticleSummaryDto)>) -> Vec<MagazineBlockDto> {
+pub fn compose_magazine_blocks(
+    mut pool: Vec<(i32, ArticleSummaryDto)>,
+    section_title: Option<String>,
+    section_topic: Option<String>,
+    allow_hero: bool,
+) -> Vec<MagazineBlockDto> {
     let mut blocks = Vec::new();
+    let mut hero_used = false;
 
     while !pool.is_empty() {
         let mut progressed = false;
 
         // Block A: hero_full — prefer hero_visual_approved + high importance/cluster,
         // falling back to hero_image_eligible when GPU/LLM classification hasn't run yet.
-        let hero_idx = pool
-            .iter()
-            .position(|(cc, a)| a.hero_visual_approved && (a.importance_score >= 7 || *cc >= 2))
-            .or_else(|| {
-                pool.iter().position(|(cc, a)| {
-                    a.hero_image_eligible && a.image_url.is_some() && (a.importance_score >= 7 || *cc >= 2)
+        if allow_hero && !hero_used {
+            let hero_idx = pool
+                .iter()
+                .position(|(cc, a)| a.hero_visual_approved && (a.importance_score >= 7 || *cc >= 2))
+                .or_else(|| {
+                    pool.iter().position(|(cc, a)| {
+                        a.hero_image_eligible && a.image_url.is_some() && (a.importance_score >= 7 || *cc >= 2)
+                    })
                 })
-            })
-            .or_else(|| {
-                pool.iter()
-                    .position(|(_, a)| a.hero_image_eligible && a.image_url.is_some())
-            });
+                .or_else(|| {
+                    pool.iter()
+                        .position(|(_, a)| a.hero_image_eligible && a.image_url.is_some())
+                });
 
-        if let Some(idx) = hero_idx {
-            let (_, art) = pool.remove(idx);
-            blocks.push(MagazineBlockDto {
-                block_type: "hero_full".to_string(),
-                articles: vec![art],
-            });
-            progressed = true;
+            if let Some(idx) = hero_idx {
+                let (_, art) = pool.remove(idx);
+                blocks.push(MagazineBlockDto {
+                    block_type: "hero_full".to_string(),
+                    section_title: section_title.clone(),
+                    section_topic: section_topic.clone(),
+                    articles: vec![art],
+                });
+                hero_used = true;
+                progressed = true;
+            }
         }
 
         // Block B: grid_pair — 2 side-by-side cards requiring image_url IS NOT NULL (width >= 400)
@@ -329,6 +479,8 @@ pub fn compose_magazine_blocks(mut pool: Vec<(i32, ArticleSummaryDto)>) -> Vec<M
             let first = pool.remove(img_indices[0]).1;
             blocks.push(MagazineBlockDto {
                 block_type: "grid_pair".to_string(),
+                section_title: section_title.clone(),
+                section_topic: section_topic.clone(),
                 articles: vec![first, second],
             });
             progressed = true;
@@ -340,6 +492,8 @@ pub fn compose_magazine_blocks(mut pool: Vec<(i32, ArticleSummaryDto)>) -> Vec<M
             let compact: Vec<ArticleSummaryDto> = pool.drain(0..take_n).map(|(_, a)| a).collect();
             blocks.push(MagazineBlockDto {
                 block_type: "compact_list".to_string(),
+                section_title: section_title.clone(),
+                section_topic: section_topic.clone(),
                 articles: compact,
             });
             progressed = true;
@@ -350,6 +504,8 @@ pub fn compose_magazine_blocks(mut pool: Vec<(i32, ArticleSummaryDto)>) -> Vec<M
             let (_, art) = pool.remove(idx);
             blocks.push(MagazineBlockDto {
                 block_type: "editorial_highlight".to_string(),
+                section_title: section_title.clone(),
+                section_topic: section_topic.clone(),
                 articles: vec![art],
             });
             progressed = true;
@@ -360,6 +516,8 @@ pub fn compose_magazine_blocks(mut pool: Vec<(i32, ArticleSummaryDto)>) -> Vec<M
             if !remaining.is_empty() {
                 blocks.push(MagazineBlockDto {
                     block_type: "compact_list".to_string(),
+                    section_title: section_title.clone(),
+                    section_topic: section_topic.clone(),
                     articles: remaining,
                 });
             }

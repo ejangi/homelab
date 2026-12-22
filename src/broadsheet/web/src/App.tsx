@@ -269,9 +269,19 @@ export const App: React.FC = () => {
     setViewLoading(true);
     try {
       if (tab === "today") {
-        const data = await api.feedToday();
+        const [data, mem] = await Promise.all([
+          api.feedToday(),
+          api.getMemory().catch(() => null),
+        ]);
         setTodayBlocks(data.blocks);
         setRerankedByLlm(data.reranked_by_llm);
+        if (mem) {
+          const map: Record<string, number> = {};
+          for (const a of mem.affinities) {
+            if (a.entity_type === "topic") map[a.entity_value] = a.score;
+          }
+          setTopicAffinities(map);
+        }
       } else if (tab === "chronological") {
         const data = await api.feedChronological(unreadOnly);
         setChronoArticles(data.articles);
@@ -552,16 +562,79 @@ export const App: React.FC = () => {
               </div>
             ) : (
               <div className="magazine-stack">
-                {todayBlocks.map((block, idx) => (
-                  <MagazineBlockView
-                    key={`${block.block_type}-${idx}`}
-                    block={block}
-                    onOpen={handleOpenArticle}
-                    onOpenId={(id) => openModalArticle(id)}
-                    onFeedback={handleFeedback}
-                    onBookmark={handleBookmark}
-                  />
-                ))}
+                {todayBlocks.map((block, idx) => {
+                  const prevTitle = idx > 0 ? todayBlocks[idx - 1].section_title : null;
+                  const showSectionHeader =
+                    Boolean(block.section_title) && block.section_title !== prevTitle;
+                  const topicName = block.section_topic || null;
+                  const topicScore = topicName ? topicAffinities[topicName] ?? 0 : 0;
+                  const boostTopic = (delta: number) => {
+                    if (!topicName) return;
+                    setTopicAffinities((prev) => ({
+                      ...prev,
+                      [topicName]: (prev[topicName] ?? 0) + delta,
+                    }));
+                    api.adjustAffinity("topic", topicName, delta).catch(() => {});
+                  };
+                  return (
+                    <div key={`${block.block_type}-${idx}`} className="today-block-wrap">
+                      {showSectionHeader && (
+                        <div className={`today-section-divider ${idx === 0 ? "first" : ""}`}>
+                          <div className="today-section-heading">
+                            {topicName ? (
+                              <button
+                                type="button"
+                                className="today-section-title-btn"
+                                onClick={() => navigate("topics", { topic: topicName })}
+                              >
+                                {block.section_title}
+                              </button>
+                            ) : (
+                              <h2 className="today-section-title">{block.section_title}</h2>
+                            )}
+                            {block.section_title === "For You" && (
+                              <span className="today-section-hint">Top stories picked for you</span>
+                            )}
+                          </div>
+                          {topicName && (
+                            <div className="today-section-actions">
+                              <button
+                                type="button"
+                                className={`icon-btn ${topicScore > 0 ? "active-up" : ""}`}
+                                title={`More ${topicName}`}
+                                onClick={() => boostTopic(1.5)}
+                              >
+                                <ThumbsUp size={15} fill={topicScore > 0 ? "currentColor" : "none"} />
+                              </button>
+                              <button
+                                type="button"
+                                className={`icon-btn ${topicScore < 0 ? "active-down" : ""}`}
+                                title={`Less ${topicName}`}
+                                onClick={() => boostTopic(-1.5)}
+                              >
+                                <ThumbsDown size={15} fill={topicScore < 0 ? "currentColor" : "none"} />
+                              </button>
+                              <button
+                                type="button"
+                                className="today-section-more"
+                                onClick={() => navigate("topics", { topic: topicName })}
+                              >
+                                See all →
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <MagazineBlockView
+                        block={block}
+                        onOpen={handleOpenArticle}
+                        onOpenId={(id) => openModalArticle(id)}
+                        onFeedback={handleFeedback}
+                        onBookmark={handleBookmark}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             )}
           </>

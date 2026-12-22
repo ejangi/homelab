@@ -144,6 +144,10 @@ pub struct ArticleDetailDto {
 pub struct MagazineBlockDto {
     /// One of: "hero_full" | "grid_pair" | "compact_list" | "editorial_highlight"
     pub block_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section_topic: Option<String>,
     pub articles: Vec<ArticleSummaryDto>,
 }
 
