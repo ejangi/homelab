@@ -143,6 +143,58 @@ export interface ProfileMemoryResponse {
   dossier_updated_at: string | null;
 }
 
+export interface AdminQueueSummary {
+  feed_total: number;
+  feed_due_now: number;
+  feed_failing: number;
+  next_feed_poll_due_at: string | null;
+  extract_pending: number;
+  extract_completed: number;
+  extract_paywalled: number;
+  extract_failed: number;
+  next_extract_due_at: string | null;
+  stage1_pending: number;
+  stage2_pending: number;
+  stage2_completed: number;
+  brass_tacks_count: number;
+  next_stage2_due_at: string | null;
+}
+
+export interface DomainRateLimitRow {
+  domain: string;
+  next_allowed_at: string;
+  min_delay_ms: number;
+  consecutive_rate_limits: number;
+  last_status: number | null;
+}
+
+export interface AdminFeedRow {
+  id: string;
+  title: string;
+  status: string;
+  shim_id: string | null;
+  poll_interval_minutes: number;
+  last_polled_at: string | null;
+  next_poll_due_at: string | null;
+  consecutive_failures: number;
+  last_error: string | null;
+  article_count: number;
+}
+
+export interface AdminOverviewResponse {
+  server_time: string;
+  users_count: number;
+  active_sessions_count: number;
+  articles_count: number;
+  clusters_count: number;
+  lm_studio_model: string;
+  lm_studio_reachable: boolean;
+  extractor_reachable: boolean;
+  queues: AdminQueueSummary;
+  rate_limits: DomainRateLimitRow[];
+  feeds: AdminFeedRow[];
+}
+
 export interface SyncEventInput {
   event_id: string;
   article_id: string;
@@ -287,6 +339,18 @@ export const api = {
       method: "DELETE",
       body: JSON.stringify({ entity_type, entity_value }),
     }),
+  adminOverview: () => apiFetch<AdminOverviewResponse>("/admin/overview"),
+  adminCreateInvite: (payload: { username: string; display_name: string; is_admin: boolean }) =>
+    apiFetch<{ invite_url: string }>("/admin/invites", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  adminPollDue: () =>
+    apiFetch<{ ok: boolean; message: string }>("/admin/actions/poll-due", { method: "POST" }),
+  adminResetBackoffs: () =>
+    apiFetch<{ ok: boolean; message: string }>("/admin/actions/reset-backoffs", { method: "POST" }),
+  adminRunGc: () =>
+    apiFetch<{ ok: boolean; deleted: number }>("/admin/actions/run-gc", { method: "POST" }),
 };
 
 export function formatRelativeTime(iso: string): string {

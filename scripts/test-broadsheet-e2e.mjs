@@ -433,14 +433,17 @@ async function main() {
     }
 
     // Wait for live background horizontal extractor + Stage 1 embedding workers to process fixture articles
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 30; i++) {
       await new Promise((r) => setTimeout(r, 1000));
       const check = await apiJson("/feed/chronological", token);
       const arts = check.body?.articles || [];
-      const rssReady = arts.some((a) => a.title.includes("Quantum-Resilient") && a.image_url);
-      const jsReady = arts.some((a) => a.title.includes("McLaren Unveils"));
-      const pwReady = arts.some((a) => a.title.includes("Semiconductor"));
-      if (rssReady && jsReady && pwReady) break;
+      const rssArtCheck = arts.find((a) => a.title.includes("Quantum-Resilient") && a.image_url);
+      const jsArtCheck = arts.find((a) => a.title.includes("McLaren Unveils"));
+      const pwArtCheck = arts.find((a) => a.title.includes("Semiconductor") && a.is_paywalled === true);
+      if (rssArtCheck && jsArtCheck && pwArtCheck) {
+        const jsDet = await apiJson(`/articles/${jsArtCheck.id}`, token);
+        if (jsDet.body?.content_text?.includes("Aerodynamic efficiency")) break;
+      }
     }
 
     const feedsList = await apiJson("/feeds", token);
@@ -550,6 +553,19 @@ async function main() {
       search.body.articles.some((a) => a.id === rssArt.id),
       "Hybrid search should return matching article"
     );
+
+    console.log("6) Checking Admin dashboard overview and invite endpoints...");
+    const unauthAdmin = await apiJson("/admin/overview");
+    assert.equal(unauthAdmin.status, 401, "Unauthenticated /admin/overview must return 401");
+
+    const adminOverview = await apiJson("/admin/overview", token);
+    assert.equal(adminOverview.status, 200, `Admin overview failed: ${JSON.stringify(adminOverview.body)}`);
+    assert.ok(typeof adminOverview.body.queues?.feed_total === "number", "Admin overview should report queue summary");
+    assert.ok(typeof adminOverview.body.queues?.stage2_pending === "number");
+    assert.ok(Array.isArray(adminOverview.body.feeds), "Admin overview should include feeds schedule list");
+    assert.ok(Array.isArray(adminOverview.body.rate_limits), "Admin overview should include domain rate limits");
+    assert.ok(typeof adminOverview.body.extractor_reachable === "boolean");
+    assert.ok(typeof adminOverview.body.lm_studio_reachable === "boolean");
 
     console.log("ALL BROADSHEET E2E TESTS PASSED!");
   } finally {

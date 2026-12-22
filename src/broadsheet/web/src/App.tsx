@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   Clock,
   Compass,
   LogOut,
@@ -6,6 +7,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Shield,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
@@ -14,7 +16,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   newEventId,
@@ -25,13 +27,14 @@ import {
   type UserInfo,
 } from "./api/client";
 import { AddFeedModal } from "./components/AddFeedModal";
+import { AdminDashboard } from "./components/AdminDashboard";
 import { AuthView } from "./components/AuthView";
 import { InterestProfile } from "./components/InterestProfile";
 import { CompactArticleRow, MagazineBlockView } from "./components/MagazineCards";
 import { PublisherMark } from "./components/PublisherMark";
 import { ReaderModal, type ReaderPrefs } from "./components/ReaderModal";
 
-type Tab = "today" | "topics" | "channels" | "chronological" | "profile" | "search";
+type Tab = "today" | "topics" | "channels" | "chronological" | "profile" | "admin" | "search";
 
 const BASE_PATH = "/news";
 
@@ -74,6 +77,9 @@ function parseLocation(): {
   if (segments[0] === "profile") {
     return { tab: "profile", channelId: null, topic: null, searchQuery: "", articleId };
   }
+  if (segments[0] === "admin") {
+    return { tab: "admin", channelId: null, topic: null, searchQuery: "", articleId };
+  }
   if (segments[0] === "search") {
     return {
       tab: "search",
@@ -105,6 +111,8 @@ function buildRoutePath(
       return `${BASE_PATH}/chronological`;
     case "profile":
       return `${BASE_PATH}/profile`;
+    case "admin":
+      return `${BASE_PATH}/admin`;
     case "search":
       return opts?.q
         ? `${BASE_PATH}/search?q=${encodeURIComponent(opts.q)}`
@@ -170,6 +178,25 @@ export const App: React.FC = () => {
   const [openArticleId, setOpenArticleId] = useState<string | null>(initialRoute.articleId);
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [viewLoading, setViewLoading] = useState(true);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAccountMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   const openModalArticle = useCallback((id: string | null) => {
     setOpenArticleId(id);
@@ -438,16 +465,55 @@ export const App: React.FC = () => {
             <button className="btn btn-primary" onClick={() => setShowAddFeed(true)}>
               <Plus size={15} /> Add Feed
             </button>
-            <button
-              className="btn"
-              title="Interest Profile"
-              onClick={() => navigate("profile")}
-            >
-              <User size={15} />
-            </button>
-            <button className="btn" title="Sign out" onClick={handleLogout}>
-              <LogOut size={15} />
-            </button>
+            <div className="account-menu-wrap" ref={accountMenuRef}>
+              <button
+                className="btn"
+                aria-haspopup="menu"
+                aria-expanded={accountMenuOpen}
+                onClick={() => setAccountMenuOpen((o) => !o)}
+              >
+                <User size={15} />
+                <span>{user.display_name}</span>
+                <ChevronDown size={14} />
+              </button>
+              {accountMenuOpen && (
+                <div className="account-dropdown" role="menu">
+                  <button
+                    className={`account-dropdown-item ${tab === "profile" ? "active" : ""}`}
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      navigate("profile");
+                    }}
+                  >
+                    <User size={15} /> Profile &amp; Settings
+                  </button>
+                  {user.is_admin && (
+                    <button
+                      className={`account-dropdown-item ${tab === "admin" ? "active" : ""}`}
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        navigate("admin");
+                      }}
+                    >
+                      <Shield size={15} /> Admin
+                    </button>
+                  )}
+                  <div className="account-dropdown-divider" />
+                  <button
+                    className="account-dropdown-item danger"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      handleLogout();
+                    }}
+                  >
+                    <LogOut size={15} /> Log Out
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
@@ -856,6 +922,8 @@ export const App: React.FC = () => {
             onChangeReaderPrefs={updateReaderPrefs}
           />
         )}
+
+        {tab === "admin" && user.is_admin && <AdminDashboard />}
       </main>
 
       {openArticleId && (

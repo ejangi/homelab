@@ -1,3 +1,4 @@
+mod admin;
 mod ai;
 mod articles;
 mod auth;
@@ -226,7 +227,12 @@ async fn main() -> anyhow::Result<()> {
                 .route(
                     "/profile/memory/affinity",
                     post(memory::adjust_affinity).delete(memory::delete_affinity),
-                );
+                )
+                .route("/admin/overview", get(admin::get_overview))
+                .route("/admin/invites", post(admin::create_user_invite))
+                .route("/admin/actions/poll-due", post(admin::trigger_poll_due))
+                .route("/admin/actions/reset-backoffs", post(admin::reset_backoffs))
+                .route("/admin/actions/run-gc", post(admin::trigger_image_gc));
 
             let app = Router::new()
                 .route("/healthz", get(healthz))
