@@ -297,6 +297,10 @@ const JUNK_SELECTORS = [
   ".breadcrumbs",
   ".tags",
   ".author-bio",
+  ".wp-block-post-author-biography",
+  ".wp-block-post-terms",
+  ".wp-block-gearpatrol-post-authors",
+  "#h-related-topics",
   ".off-canvas-list",
   ".left-off-canvas-menu",
   ".right-off-canvas-menu",
@@ -374,7 +378,7 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
   const FOLLOW_HREF_RE =
     /news\.google\.com\/publications|apple\.news\/|flipboard\.com\/@|twitter\.com\/intent|x\.com\/intent|facebook\.com\/sharer|linkedin\.com\/share|reddit\.com\/submit/i;
   const BADGE_IMG_RE =
-    /(?:(?:^|[/?_.-])1x1\.(?:gif|png)(?:$|\?)|tracking[-_]?pixel|spacer\.(?:gif|png)|gravatar\.com|favicon|social[-_]?icon|share[-_]?icon|follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button|doubleclick\.net|google-analytics\.com|googletagmanager\.com|scorecardresearch\.com|quantserve\.com|facebook\.com\/tr\b|t\.co\/i\/adsct|bat\.bing\.com)/i;
+    /(?:(?:^|[/?_.-])1x1\.(?:gif|png)(?:$|\?)|tracking[-_]?pixel|spacer\.(?:gif|png)|gravatar\.com|favicon|social[-_]?icon|share[-_]?icon|follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+(?:button|to[\s%_-]+newsletter)|add[\s%_-]+source[\s%_-]+to[\s%_-]+favorites|newsletter[-_]?pill|doubleclick\.net|google-analytics\.com|googletagmanager\.com|scorecardresearch\.com|quantserve\.com|facebook\.com\/tr\b|t\.co\/i\/adsct|bat\.bing\.com)/i;
 
   for (const a of Array.from(root.querySelectorAll("a[href]"))) {
     const href = a.getAttribute("href") || "";
@@ -411,7 +415,11 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
         BADGE_IMG_RE.test(rawSrc) ||
         BADGE_IMG_RE.test(alt)
       ) {
+        const fig = el.closest("figure");
         el.remove();
+        if (fig && !fig.querySelector("img")) {
+          fig.remove();
+        }
         continue;
       }
       el.setAttribute("src", rawSrc);
@@ -524,6 +532,65 @@ function normalizedImageStem(rawUrl: string): string {
   }
 }
 
+function normalizeCoverBlocks(doc: Document, baseUrl: string): Map<string, string> {
+  const captionLinks = new Map<string, string>();
+  for (const cover of Array.from(doc.querySelectorAll(".wp-block-cover"))) {
+    const img = cover.querySelector("img");
+    const inner = cover.querySelector(".wp-block-cover__inner-container");
+    if (!img || !inner) continue;
+    const text = stripInvisibleUnicode(inner.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text || text.length > 260) continue;
+
+    const link = inner.querySelector("a[href]");
+    if (link) {
+      const resolved = resolveUrl(link.getAttribute("href"), baseUrl);
+      if (resolved) {
+        captionLinks.set(text, resolved);
+      }
+    }
+
+    const fig = doc.createElement("figure");
+    fig.appendChild(img.cloneNode(true));
+    const cap = doc.createElement("figcaption");
+    cap.textContent = text;
+    fig.appendChild(cap);
+
+    const postArticle = cover.closest("article.wp-block-post");
+    const host =
+      postArticle &&
+      stripInvisibleUnicode(postArticle.textContent || "")
+        .replace(/\s+/g, " ")
+        .trim() === text
+        ? postArticle
+        : cover;
+    host.replaceWith(fig);
+  }
+  return captionLinks;
+}
+
+function applyCaptionLinks(html: string, captionLinks: Map<string, string>): string {
+  if (!html || captionLinks.size === 0) return html;
+  const { document } = parseHTML(`<div id="__bs_cap">${html}</div>`);
+  const root = document.getElementById("__bs_cap");
+  if (!root) return html;
+  for (const cap of Array.from(root.querySelectorAll("figcaption"))) {
+    if (cap.querySelector("a")) continue;
+    const text = stripInvisibleUnicode(cap.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const href = captionLinks.get(text);
+    if (!href) continue;
+    cap.textContent = "";
+    const a = document.createElement("a");
+    a.setAttribute("href", href);
+    a.textContent = text;
+    cap.appendChild(a);
+  }
+  return root.innerHTML;
+}
+
 function stripDuplicateHeroFromHtml(html: string, heroCandidates: string[]): string {
   if (!html || heroCandidates.length === 0) return html;
   const heroStems = new Set(
@@ -572,6 +639,7 @@ export function extractFromHtml(
       ?.getAttribute("content")
       ?.trim() || jsonLd.publishedAt;
   let contentHtml = "";
+  let captionLinks = new Map<string, string>();
 
   // Primary extractor: Defuddle (with getComputedStyle shim for linkedom)
   try {
@@ -581,6 +649,7 @@ export function extractFromHtml(
     }
     stripHiddenElements(defDoc as unknown as Document);
     stripPlaceholderImages(defDoc as unknown as Document);
+    captionLinks = normalizeCoverBlocks(defDoc as unknown as Document, url);
     attachComputedStyleShim(defDoc as unknown as Document);
     const DefuddleCtor = (
       Defuddle as unknown as {
@@ -629,6 +698,7 @@ export function extractFromHtml(
       }
       stripHiddenElements(cloned as unknown as Document);
       stripPlaceholderImages(cloned as unknown as Document);
+      const fallbackLinks = normalizeCoverBlocks(cloned as unknown as Document, url);
       const reader = new Readability(cloned as unknown as Document);
       const article = reader.parse();
       if (article?.content) {
@@ -640,6 +710,7 @@ export function extractFromHtml(
           .filter(Boolean).length;
         if (readabilityWords > currentWords) {
           contentHtml = article.content;
+          captionLinks = fallbackLinks;
           if (article.title) title = article.title;
           if (article.byline) author = article.byline;
         }
@@ -676,6 +747,7 @@ export function extractFromHtml(
     }
   }
 
+  contentHtml = applyCaptionLinks(contentHtml, captionLinks);
   contentHtml = sanitizeArticleHtml(contentHtml, url);
   const contentText = htmlToPlainText(contentHtml);
   const wordCount = contentText.split(/\s+/).filter(Boolean).length;
