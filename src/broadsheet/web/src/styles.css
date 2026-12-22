@@ -519,6 +519,7 @@ button {
   position: relative;
   z-index: 2;
   padding: 28px 32px;
+  width: 100%;
   max-width: 780px;
 }
 
@@ -608,6 +609,48 @@ button {
   justify-content: space-between;
   font-size: 0.78rem;
   color: var(--text-muted);
+}
+
+.card-meta-actions {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.card-meta-on-dark {
+  margin-top: 12px;
+  padding-top: 0;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--text-inverse-muted);
+}
+
+.card-meta-on-dark .action-btn {
+  color: var(--text-inverse-muted);
+}
+
+.card-meta-on-dark .action-btn:hover {
+  background: var(--glass-bg);
+  color: var(--text-inverse);
+}
+
+.card-meta-on-dark .action-btn.is-liked {
+  color: #bbf7d0;
+  background: rgba(21, 128, 61, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(134, 239, 172, 0.4);
+}
+
+.card-meta-on-dark .action-btn.is-disliked {
+  color: #fecaca;
+  background: rgba(185, 28, 28, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(252, 165, 165, 0.4);
+}
+
+.card-meta-on-dark .action-btn.is-bookmarked {
+  color: #fde68a;
+  background: rgba(180, 83, 9, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(253, 224, 71, 0.4);
 }
 
 .compact-list {

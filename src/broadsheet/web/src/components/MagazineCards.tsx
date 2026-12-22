@@ -94,9 +94,26 @@ export const MagazineBlockView: React.FC<{
               {cleanPreviewText(a.editorial_blurb || a.summary_raw, 240)}
             </p>
           )}
-          <div style={{ display: "flex", gap: 12, alignItems: "center", fontSize: "0.82rem", opacity: 0.85 }}>
-            <span>{formatRelativeTime(a.published_at)}</span>
-            <span>{Math.max(1, Math.round(a.expected_read_seconds / 60))} min read</span>
+          <div className="card-meta card-meta-on-dark" onClick={(e) => e.stopPropagation()}>
+            <span style={{ display: "inline-flex", gap: 12, alignItems: "center" }}>
+              <span>{formatRelativeTime(a.published_at)}</span>
+              <span>{Math.max(1, Math.round(a.expected_read_seconds / 60))} min read</span>
+            </span>
+            <span className="card-meta-actions">
+              <FeedbackButtons
+                variant="compact"
+                size={15}
+                value={a.explicit_feedback}
+                onThumbsUp={() => onFeedback(a, a.explicit_feedback > 0 ? 0 : 2)}
+                onThumbsDown={() => onFeedback(a, a.explicit_feedback < 0 ? 0 : -2)}
+              />
+              <BookmarkButton
+                variant="compact"
+                size={15}
+                bookmarked={Boolean(a.bookmarked_at)}
+                onToggle={() => onBookmark(a)}
+              />
+            </span>
           </div>
           <ClusterSiblings article={a} onOpenId={onOpenId} />
         </div>
@@ -144,8 +161,25 @@ export const MagazineBlockView: React.FC<{
             {cleanPreviewText(a.editorial_blurb || a.summary_raw, 260)}
           </p>
         )}
-        <div style={{ marginTop: 12, fontSize: "0.8rem", opacity: 0.85 }}>
-          {formatRelativeTime(a.published_at)} · {Math.max(1, Math.round(a.expected_read_seconds / 60))} min read
+        <div className="card-meta card-meta-on-dark" onClick={(e) => e.stopPropagation()}>
+          <span>
+            {formatRelativeTime(a.published_at)} · {Math.max(1, Math.round(a.expected_read_seconds / 60))} min read
+          </span>
+          <span className="card-meta-actions">
+            <FeedbackButtons
+              variant="compact"
+              size={15}
+              value={a.explicit_feedback}
+              onThumbsUp={() => onFeedback(a, a.explicit_feedback > 0 ? 0 : 2)}
+              onThumbsDown={() => onFeedback(a, a.explicit_feedback < 0 ? 0 : -2)}
+            />
+            <BookmarkButton
+              variant="compact"
+              size={15}
+              bookmarked={Boolean(a.bookmarked_at)}
+              onToggle={() => onBookmark(a)}
+            />
+          </span>
         </div>
         <ClusterSiblings article={a} onOpenId={onOpenId} />
       </article>
