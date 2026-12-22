@@ -180,7 +180,7 @@ export const EditorialCard: React.FC<CardActionsProps> = ({
       </div>
     )}
     <div className="card-body">
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
         <PublisherMark
           title={a.feed_title}
           logoUrl={a.feed_logo_url}
@@ -227,7 +227,7 @@ export const CompactArticleRow: React.FC<CardActionsProps> = ({
 }) => (
   <div className="compact-row" onClick={() => onOpen(a)}>
     <div style={{ flex: 1, minWidth: 0 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
         <PublisherMark
           title={a.feed_title}
           logoUrl={a.feed_logo_url}
@@ -241,7 +241,7 @@ export const CompactArticleRow: React.FC<CardActionsProps> = ({
           fontFamily: "var(--serif)",
           fontWeight: 700,
           fontSize: "1.08rem",
-          lineHeight: 1.28,
+          lineHeight: 1.3,
           opacity: a.read_at ? 0.65 : 1,
         }}
       >
@@ -252,7 +252,7 @@ export const CompactArticleRow: React.FC<CardActionsProps> = ({
           display: "flex",
           alignItems: "center",
           gap: 10,
-          marginTop: 6,
+          marginTop: 10,
           fontSize: "0.78rem",
           color: "var(--text-muted)",
         }}

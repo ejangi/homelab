@@ -514,8 +514,8 @@ button {
 .compact-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 15px 18px;
+  gap: 16px;
+  padding: 16px 18px;
   border-bottom: 1px solid var(--border);
   cursor: pointer;
   min-width: 0;
@@ -530,9 +530,9 @@ button {
 }
 
 .compact-thumb {
-  width: 80px;
-  height: 80px;
-  border-radius: 10px;
+  width: 104px;
+  height: 104px;
+  border-radius: 12px;
   object-fit: cover;
   flex-shrink: 0;
 }
