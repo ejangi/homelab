@@ -213,6 +213,14 @@ export const App: React.FC = () => {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const routeKeyRef = useRef<string>(
+    buildRoutePath(initialRoute.tab, {
+      channelId: initialRoute.channelId,
+      topic: initialRoute.topic,
+      q: initialRoute.searchQuery || undefined,
+    })
+  );
   const lastFetchedAtRef = useRef<number>(Date.now());
   const knownArticleIdsRef = useRef<Set<string>>(new Set());
   const openArticleIdRef = useRef<string | null>(openArticleId);
@@ -261,6 +269,12 @@ export const App: React.FC = () => {
     []
   );
 
+  useEffect(() => {
+    if ("scrollRestoration" in window.history) {
+      window.history.scrollRestoration = "manual";
+    }
+  }, []);
+
   const navigate = useCallback(
     (
       nextTab: Tab,
@@ -268,7 +282,10 @@ export const App: React.FC = () => {
     ) => {
       const nextUrl = buildRoutePath(nextTab, opts);
       if (window.location.pathname + window.location.search !== nextUrl) {
+        scrollPositionsRef.current.set(routeKeyRef.current, window.scrollY);
+        routeKeyRef.current = nextUrl;
         window.history.pushState({}, "", nextUrl);
+        window.scrollTo(0, 0);
       } else {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
@@ -294,12 +311,28 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onPopState = () => {
       const route = parseLocation();
+      const nextRouteKey = buildRoutePath(route.tab, {
+        channelId: route.channelId,
+        topic: route.topic,
+        q: route.searchQuery || undefined,
+      });
+      const routeChanged = nextRouteKey !== routeKeyRef.current;
+      if (routeChanged) {
+        scrollPositionsRef.current.set(routeKeyRef.current, window.scrollY);
+        routeKeyRef.current = nextRouteKey;
+      }
       setTab(route.tab);
       setSelectedChannelId(route.channelId);
       if (!route.channelId) setSelectedChannel(null);
       setSelectedTopic(route.topic);
       setSearchQuery(route.searchQuery);
       setOpenArticleId(route.articleId);
+      if (routeChanged) {
+        const savedY = scrollPositionsRef.current.get(nextRouteKey) ?? 0;
+        requestAnimationFrame(() => {
+          window.scrollTo(0, savedY);
+        });
+      }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
