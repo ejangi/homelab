@@ -2,6 +2,7 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 import { KeyRound, ShieldCheck } from "lucide-react";
 import React, { useState } from "react";
 import { api, type UserInfo } from "../api/client";
+import { BroadsheetLogo } from "./BroadsheetLogo";
 
 interface Props {
   inviteToken: string | null;
@@ -61,9 +62,8 @@ export const AuthView: React.FC<Props> = ({ inviteToken, onAuthenticated }) => {
 
   return (
     <div className="auth-card">
-      <div className="brand" style={{ justifyContent: "center", marginBottom: 8 }}>
-        <span className="brand-dot" />
-        Broadsheet
+      <div className="brand" style={{ justifyContent: "center", marginBottom: 10 }}>
+        <BroadsheetLogo markSize={34} />
       </div>
       <p style={{ color: "var(--text-muted)", fontSize: "0.9rem", marginBottom: 24 }}>
         Self-hosted editorial news &amp; custom feed reader

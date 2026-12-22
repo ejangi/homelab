@@ -26,6 +26,7 @@ import {
 } from "./api/client";
 import { AddFeedModal } from "./components/AddFeedModal";
 import { AdminDashboard } from "./components/AdminDashboard";
+import { BroadsheetLogo } from "./components/BroadsheetLogo";
 import { FeedbackButtons } from "./components/FeedbackButtons";
 import { AuthView } from "./components/AuthView";
 import { InterestProfile } from "./components/InterestProfile";
@@ -430,10 +431,14 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <header className="topbar">
         <div className="topbar-inner">
-          <div className="brand">
-            <span className="brand-dot" />
-            Broadsheet
-          </div>
+          <button
+            type="button"
+            className="brand brand-btn"
+            onClick={() => navigate("today")}
+            aria-label="Broadsheet Home"
+          >
+            <BroadsheetLogo markSize={28} />
+          </button>
 
           <nav className="nav-tabs" aria-label="Primary">
             <button
