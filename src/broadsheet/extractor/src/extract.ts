@@ -346,7 +346,7 @@ function sanitizeArticleHtml(html: string, baseUrl: string): string {
   const FOLLOW_HREF_RE =
     /news\.google\.com\/publications|apple\.news\/|flipboard\.com\/@|twitter\.com\/intent|x\.com\/intent|facebook\.com\/sharer|linkedin\.com\/share|reddit\.com\/submit/i;
   const BADGE_IMG_RE =
-    /(1x1|pixel|spacer|gravatar|icon|badge|share|follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button|doubleclick\.net|google-analytics\.com|googletagmanager\.com|scorecardresearch\.com|quantserve\.com|facebook\.com\/tr\b|t\.co\/i\/adsct|bat\.bing\.com)/i;
+    /(?:(?:^|[/?_.-])1x1\.(?:gif|png)(?:$|\?)|tracking[-_]?pixel|spacer\.(?:gif|png)|gravatar\.com|favicon|social[-_]?icon|share[-_]?icon|follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button|doubleclick\.net|google-analytics\.com|googletagmanager\.com|scorecardresearch\.com|quantserve\.com|facebook\.com\/tr\b|t\.co\/i\/adsct|bat\.bing\.com)/i;
 
   for (const a of Array.from(root.querySelectorAll("a[href]"))) {
     const href = a.getAttribute("href") || "";

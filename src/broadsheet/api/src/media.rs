@@ -37,7 +37,7 @@ pub struct ProcessedImage {
 }
 
 fn image_blocklist() -> Regex {
-    Regex::new(r"(?i)(1x1|pixel|spacer|avatar|gravatar|icon|logo|badge|emoji|share|feedburner|\.svg$|\.gif$)")
+    Regex::new(r"(?i)(?:1x1\.(?:gif|png)|tracking[-_]?pixel|spacer\.(?:gif|png)|avatar|gravatar\.com|favicon|emoji|feedburner|\.svg$|\.gif$)")
         .expect("valid blocklist regex")
 }
 
