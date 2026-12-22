@@ -636,8 +636,8 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
         let body = resp.bytes().await?;
-        let parsed = match feed_rs::parser::parse(&body[..]) {
-            Ok(f) => f,
+        let entries = match parse_feed_entries(&body, f_url, &site_url) {
+            Ok(e) => e,
             Err(e) => {
                 let err_msg = format!("Feed parse failed: {}", e);
                 mark_feed_error(&state.pool, feed_id, &err_msg).await;
@@ -654,76 +654,7 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
         .execute(&state.pool)
         .await?;
 
-        parsed
-            .entries
-            .into_iter()
-            .take(30)
-            .filter_map(|entry| {
-                let link = entry.links.first()?.href.clone();
-                let guid = if entry.id.trim().is_empty() {
-                    link.clone()
-                } else {
-                    entry.id.clone()
-                };
-                let title = entry
-                    .title
-                    .map(|t| t.content)
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| link.clone());
-                let author = entry.authors.first().map(|a| a.name.clone());
-                let now = Utc::now();
-                let published_at = entry
-                    .published
-                    .or(entry.updated)
-                    .unwrap_or(now)
-                    .min(now);
-                let summary_raw = entry
-                    .summary
-                    .map(|s| s.content)
-                    .or_else(|| entry.content.and_then(|c| c.body))
-                    .map(|raw| sanitize_summary_text(&raw, 400))
-                    .filter(|s| !s.is_empty());
-
-                let mut imgs = Vec::new();
-                for media in &entry.media {
-                    let mut sized: Vec<(u32, String)> = media
-                        .content
-                        .iter()
-                        .filter_map(|c| {
-                            let url = c.url.as_ref()?.to_string();
-                            let w = c.width.unwrap_or(0);
-                            Some((w, url))
-                        })
-                        .collect();
-                    sized.sort_by(|a, b| b.0.cmp(&a.0));
-                    for (_, u) in sized {
-                        imgs.push(u);
-                    }
-                    for thumb in &media.thumbnails {
-                        imgs.push(thumb.image.uri.clone());
-                    }
-                }
-                for l in &entry.links {
-                    if l.media_type
-                        .as_deref()
-                        .map(|m| m.starts_with("image/"))
-                        .unwrap_or(false)
-                    {
-                        imgs.push(l.href.clone());
-                    }
-                }
-
-                Some(NormalizedFeedEntry {
-                    guid,
-                    canonical_url: link,
-                    title,
-                    author,
-                    published_at,
-                    summary_raw,
-                    feed_image_candidates: imgs,
-                })
-            })
-            .collect()
+        entries
     } else {
         return Ok(0);
     };
@@ -803,19 +734,268 @@ pub async fn poll_single_feed(state: &AppState, feed_id: Uuid) -> anyhow::Result
     Ok(ingested)
 }
 
+fn parse_feed_entries(
+    body: &[u8],
+    feed_url: &str,
+    site_url: &str,
+) -> Result<Vec<NormalizedFeedEntry>, feed_rs::parser::ParseFeedError> {
+    let parsed = feed_rs::parser::Builder::new()
+        .base_uri(Some(feed_url))
+        .build()
+        .parse(body)?;
+
+    let base_url = parsed
+        .links
+        .iter()
+        .find(|l| {
+            l.rel
+                .as_deref()
+                .map(|r| r.eq_ignore_ascii_case("alternate"))
+                .unwrap_or(true)
+        })
+        .and_then(|l| Url::parse(l.href.trim()).ok())
+        .or_else(|| Url::parse(site_url).ok())
+        .or_else(|| Url::parse(feed_url).ok());
+
+    let now = Utc::now();
+    let entries = parsed
+        .entries
+        .into_iter()
+        .take(30)
+        .filter_map(|entry| normalize_feed_entry(entry, base_url.as_ref(), now))
+        .collect();
+
+    Ok(entries)
+}
+
+fn resolve_http_url(raw: &str, base: Option<&Url>) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = Url::parse(trimmed)
+        .ok()
+        .or_else(|| base.and_then(|b| b.join(trimmed).ok()))?;
+    if matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some() {
+        Some(parsed.to_string())
+    } else {
+        None
+    }
+}
+
+fn is_media_mime(media_type: Option<&str>) -> bool {
+    media_type
+        .map(|m| {
+            let lower = m.to_ascii_lowercase();
+            lower.starts_with("image/")
+                || lower.starts_with("audio/")
+                || lower.starts_with("video/")
+        })
+        .unwrap_or(false)
+}
+
+fn is_html_mime(media_type: Option<&str>) -> bool {
+    match media_type {
+        None => true,
+        Some(m) => {
+            let lower = m.to_ascii_lowercase();
+            lower.starts_with("text/html") || lower.starts_with("application/xhtml+xml")
+        }
+    }
+}
+
+fn select_entry_link(entry: &feed_rs::model::Entry, base: Option<&Url>) -> Option<String> {
+    let is_alternate = |l: &feed_rs::model::Link| {
+        l.rel
+            .as_deref()
+            .map(|r| r.trim().is_empty() || r.eq_ignore_ascii_case("alternate"))
+            .unwrap_or(true)
+    };
+
+    // 1. Preferred Atom/RSS link: rel="alternate" (or omitted) with HTML or unspecified type
+    if let Some(url) = entry
+        .links
+        .iter()
+        .filter(|l| is_alternate(l) && is_html_mime(l.media_type.as_deref()))
+        .find_map(|l| resolve_http_url(&l.href, base))
+    {
+        return Some(url);
+    }
+
+    // 2. Any rel="alternate" (or omitted) link that isn't a raw media file
+    if let Some(url) = entry
+        .links
+        .iter()
+        .filter(|l| is_alternate(l) && !is_media_mime(l.media_type.as_deref()))
+        .find_map(|l| resolve_http_url(&l.href, base))
+    {
+        return Some(url);
+    }
+
+    // 3. Any non-auxiliary, non-media link
+    if let Some(url) = entry
+        .links
+        .iter()
+        .filter(|l| {
+            let rel = l.rel.as_deref().unwrap_or("").to_ascii_lowercase();
+            !matches!(
+                rel.as_str(),
+                "enclosure" | "replies" | "self" | "via" | "edit" | "hub"
+            ) && !is_media_mime(l.media_type.as_deref())
+        })
+        .find_map(|l| resolve_http_url(&l.href, base))
+    {
+        return Some(url);
+    }
+
+    // 4. RSS 2.0 <guid> permalink fallback (only when entry.id is an absolute http(s) URL)
+    if let Some(url) = resolve_http_url(&entry.id, None) {
+        return Some(url);
+    }
+
+    // 5. Last resort: any non-media http(s) link on the entry
+    entry
+        .links
+        .iter()
+        .filter(|l| !is_media_mime(l.media_type.as_deref()))
+        .find_map(|l| resolve_http_url(&l.href, base))
+}
+
+fn normalize_feed_entry(
+    entry: feed_rs::model::Entry,
+    base_url: Option<&Url>,
+    now: DateTime<Utc>,
+) -> Option<NormalizedFeedEntry> {
+    let link = select_entry_link(&entry, base_url)?;
+    let guid = if entry.id.trim().is_empty() {
+        link.clone()
+    } else {
+        entry.id.trim().to_string()
+    };
+    let title = entry
+        .title
+        .as_ref()
+        .map(|t| sanitize_summary_text(&t.content, 300))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| link.clone());
+    let author = entry.authors.iter().find_map(|a| {
+        let trimmed = a.name.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
+    let published_at = entry
+        .published
+        .or(entry.updated)
+        .unwrap_or(now)
+        .min(now);
+    let summary_raw = entry
+        .summary
+        .as_ref()
+        .map(|s| sanitize_summary_text(&s.content, 400))
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            entry
+                .content
+                .as_ref()
+                .and_then(|c| c.body.as_deref())
+                .map(|raw| sanitize_summary_text(raw, 400))
+                .filter(|s| !s.is_empty())
+        });
+
+    let mut imgs = Vec::new();
+    let mut push_img = |raw: &str| {
+        if let Some(u) = resolve_http_url(raw, base_url) {
+            if !imgs.contains(&u) {
+                imgs.push(u);
+            }
+        }
+    };
+    for media in &entry.media {
+        let mut sized: Vec<(u32, String)> = media
+            .content
+            .iter()
+            .filter_map(|c| {
+                let is_image_or_unknown = c
+                    .content_type
+                    .as_ref()
+                    .map(|m| m.to_string().to_ascii_lowercase().starts_with("image/"))
+                    .unwrap_or(true);
+                if !is_image_or_unknown {
+                    return None;
+                }
+                let url = c.url.as_ref()?.to_string();
+                let w = c.width.unwrap_or(0);
+                Some((w, url))
+            })
+            .collect();
+        sized.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, u) in sized {
+            push_img(&u);
+        }
+        for thumb in &media.thumbnails {
+            push_img(&thumb.image.uri);
+        }
+    }
+    for l in &entry.links {
+        if l.media_type
+            .as_deref()
+            .map(|m| m.to_ascii_lowercase().starts_with("image/"))
+            .unwrap_or(false)
+        {
+            push_img(&l.href);
+        }
+    }
+
+    Some(NormalizedFeedEntry {
+        guid,
+        canonical_url: link,
+        title,
+        author,
+        published_at,
+        summary_raw,
+        feed_image_candidates: imgs,
+    })
+}
+
+fn decode_numeric_entities(input: &str) -> String {
+    let re = regex::Regex::new(r"&#(x[0-9a-fA-F]+|[0-9]+);").unwrap();
+    re.replace_all(input, |caps: &regex::Captures| {
+        let raw = &caps[1];
+        let code = if let Some(hex) = raw.strip_prefix('x').or_else(|| raw.strip_prefix('X')) {
+            u32::from_str_radix(hex, 16).ok()
+        } else {
+            raw.parse::<u32>().ok()
+        };
+        code.and_then(char::from_u32)
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| caps[0].to_string())
+    })
+    .into_owned()
+}
+
 fn sanitize_summary_text(raw: &str, max_chars: usize) -> String {
     let re_blocks = regex::Regex::new(r"(?is)<(script|style|iframe)\b[^>]*>.*?</(script|style|iframe)>").unwrap();
     let re_tags = regex::Regex::new(r"(?s)<[^>]+>").unwrap();
     let no_blocks = re_blocks.replace_all(raw, " ");
     let no_tags = re_tags.replace_all(&no_blocks, " ");
-    let decoded = no_tags
+    let decoded = decode_numeric_entities(&no_tags)
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
         .replace("&lt;", "<")
-        .replace("&gt;", ">");
+        .replace("&gt;", ">")
+        .replace("&mdash;", "—")
+        .replace("&ndash;", "–")
+        .replace("&hellip;", "…")
+        .replace("&rsquo;", "’")
+        .replace("&lsquo;", "‘")
+        .replace("&rdquo;", "”")
+        .replace("&ldquo;", "“");
     let collapsed = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= max_chars {
         collapsed
@@ -1146,4 +1326,146 @@ async fn mark_feed_error(pool: &PgPool, feed_id: Uuid, err_msg: &str) {
     .bind(err_msg)
     .execute(pool)
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_uncrate_rss_guid_permalink_and_empty_description() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Uncrate</title>
+    <link>https://uncrate.com/</link>
+    <item>
+      <title>Stanley Kubrick Director&apos;s Chair</title>
+      <description></description>
+      <content:encoded><![CDATA[<div><a href="https://uncrate.com/stanley-kubrick-directors-chair/"><img src="https://uncrate.com/img.jpg" /></a></div>Kubrick&#8217;s folding director&#8217;s chair.]]></content:encoded>
+      <enclosure length="68424" type="image/jpg" url="https://uncrate.com/assets/chair.jpg" />
+      <guid>https://uncrate.com/stanley-kubrick-directors-chair/</guid>
+      <pubDate>Mon, 21 Dec 2026 18:00:00 -0500</pubDate>
+    </item>
+  </channel>
+</rss>"#;
+
+        let entries = parse_feed_entries(
+            xml.as_bytes(),
+            "https://feeds.feedburner.com/uncrate",
+            "https://uncrate.com",
+        )
+        .expect("parse uncrate rss");
+        assert_eq!(entries.len(), 1);
+        let e = &entries[0];
+        assert_eq!(
+            e.canonical_url,
+            "https://uncrate.com/stanley-kubrick-directors-chair/"
+        );
+        assert_eq!(e.guid, "https://uncrate.com/stanley-kubrick-directors-chair/");
+        assert_eq!(e.title, "Stanley Kubrick Director's Chair");
+        assert_eq!(
+            e.summary_raw.as_deref(),
+            Some("Kubrick’s folding director’s chair.")
+        );
+        assert_eq!(
+            e.feed_image_candidates,
+            vec!["https://uncrate.com/assets/chair.jpg".to_string()]
+        );
+    }
+
+    #[test]
+    fn skips_rss_item_with_non_url_guid_and_no_link() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Test</title>
+    <link>https://example.com/</link>
+    <item>
+      <title>Orphan Item</title>
+      <guid isPermaLink="false">urn:uuid:12345</guid>
+      <description>No link anywhere</description>
+    </item>
+  </channel>
+</rss>"#;
+
+        let entries = parse_feed_entries(
+            xml.as_bytes(),
+            "https://example.com/rss.xml",
+            "https://example.com",
+        )
+        .expect("parse rss");
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn prefers_atom_alternate_link_over_enclosure_and_resolves_relative_urls() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Atom</title>
+  <id>https://example.com/</id>
+  <updated>2026-12-21T10:00:00Z</updated>
+  <link rel="alternate" href="https://example.com/"/>
+  <entry>
+    <id>tag:example.com,2026:post-1</id>
+    <title type="html">Hello &lt;em&gt;World&lt;/em&gt; &amp;amp; Friends</title>
+    <updated>2026-12-21T10:00:00Z</updated>
+    <author><name>   </name></author>
+    <link rel="enclosure" type="image/jpeg" href="/images/hero.jpg"/>
+    <link rel="enclosure" type="audio/mpeg" href="/audio/ep1.mp3"/>
+    <link rel="replies" type="application/atom+xml" href="/posts/1/comments.atom"/>
+    <link rel="alternate" type="text/html" href="/posts/1"/>
+    <summary>   </summary>
+    <content type="html">&lt;p&gt;Body text here&lt;/p&gt;</content>
+  </entry>
+</feed>"#;
+
+        let entries = parse_feed_entries(
+            xml.as_bytes(),
+            "https://example.com/atom.xml",
+            "https://example.com",
+        )
+        .expect("parse atom");
+        assert_eq!(entries.len(), 1);
+        let e = &entries[0];
+        assert_eq!(e.canonical_url, "https://example.com/posts/1");
+        assert_eq!(e.guid, "tag:example.com,2026:post-1");
+        assert_eq!(e.title, "Hello World & Friends");
+        assert_eq!(e.author, None);
+        assert_eq!(e.summary_raw.as_deref(), Some("Body text here"));
+        assert_eq!(
+            e.feed_image_candidates,
+            vec!["https://example.com/images/hero.jpg".to_string()]
+        );
+    }
+
+    #[test]
+    fn filters_out_audio_and_video_enclosures_from_rss_image_candidates() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Podcast</title>
+    <link>https://example.com/</link>
+    <item>
+      <title>Episode 1</title>
+      <link>https://example.com/ep1</link>
+      <guid>ep1</guid>
+      <enclosure url="https://example.com/ep1.mp3" length="12345" type="audio/mpeg"/>
+      <enclosure url="https://example.com/ep1.png" length="54321" type="image/png"/>
+    </item>
+  </channel>
+</rss>"#;
+
+        let entries = parse_feed_entries(
+            xml.as_bytes(),
+            "https://example.com/podcast.xml",
+            "https://example.com",
+        )
+        .expect("parse podcast rss");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].feed_image_candidates,
+            vec!["https://example.com/ep1.png".to_string()]
+        );
+    }
 }

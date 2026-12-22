@@ -72,9 +72,23 @@ function parseFeedMetadataAndSampleLink(body: string, feedUrl: string): {
   let sampleSummary: string | null = null;
   if (itemMatch) {
     const itemXml = itemMatch[1];
-    const atomLink = itemXml.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
+    const atomAlternateLink = itemXml.match(
+      /<link\b(?=[^>]*\brel=["']alternate["'])[^>]*\bhref=["']([^"']+)["'][^>]*\/?>/i
+    );
+    const atomLink = itemXml.match(/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*\/?>/i);
     const rssLink = itemXml.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
-    const rawLink = atomLink?.[1] ?? (rssLink ? stripCdata(rssLink[1]) : null);
+    const guidMatch = itemXml.match(/<guid\b([^>]*)>([\s\S]*?)<\/guid>/i);
+    const guidPermalink =
+      guidMatch &&
+      !/isPermaLink\s*=\s*["']false["']/i.test(guidMatch[1]) &&
+      /^https?:\/\//i.test(stripCdata(guidMatch[2]))
+        ? stripCdata(guidMatch[2])
+        : null;
+    const rawLink =
+      atomAlternateLink?.[1] ??
+      atomLink?.[1] ??
+      (rssLink ? stripCdata(rssLink[1]) : null) ??
+      guidPermalink;
     if (rawLink) {
       try {
         sampleArticleUrl = new URL(rawLink.trim(), feedUrl).toString();
@@ -85,7 +99,20 @@ function parseFeedMetadataAndSampleLink(body: string, feedUrl: string): {
     const sumMatch = itemXml.match(
       /<(?:description|summary)\b[^>]*>([\s\S]*?)<\/(?:description|summary)>/i
     );
-    if (sumMatch) sampleSummary = stripCdata(sumMatch[1]).replace(/<[^>]+>/g, " ").trim();
+    const cleanedSum = sumMatch
+      ? stripCdata(sumMatch[1]).replace(/<[^>]+>/g, " ").trim()
+      : "";
+    if (cleanedSum) {
+      sampleSummary = cleanedSum;
+    } else {
+      const contentMatch = itemXml.match(
+        /<(?:content:encoded|content)\b[^>]*>([\s\S]*?)<\/(?:content:encoded|content)>/i
+      );
+      const cleanedContent = contentMatch
+        ? stripCdata(contentMatch[1]).replace(/<[^>]+>/g, " ").trim()
+        : "";
+      if (cleanedContent) sampleSummary = cleanedContent;
+    }
   }
 
   let siteUrl: string | null = null;
