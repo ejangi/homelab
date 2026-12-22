@@ -116,21 +116,22 @@ button {
 .topbar-inner {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 12px 20px;
+  padding: 10px 20px;
   display: flex;
   align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: 12px;
+  flex-wrap: nowrap;
 }
 
 .brand {
   font-family: var(--serif);
   font-weight: 600;
-  font-size: 1.55rem;
+  font-size: 1.4rem;
   letter-spacing: -0.02em;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .brand-btn {
@@ -143,7 +144,7 @@ button {
 .broadsheet-logo {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .broadsheet-wordmark {
@@ -155,23 +156,25 @@ button {
 
 .nav-tabs {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   background: var(--surface-subtle);
-  padding: 4px;
+  padding: 3px;
   border-radius: 999px;
+  flex-shrink: 0;
 }
 
 .nav-tab {
   border: none;
   background: transparent;
-  padding: 7px 14px;
+  padding: 6px 12px;
   border-radius: 999px;
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   font-weight: 500;
   color: var(--text-muted);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
@@ -186,6 +189,7 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .search-box {
@@ -194,30 +198,45 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 5px 12px;
+  padding: 5px 10px;
   gap: 6px;
+  min-width: 0;
 }
 
 .search-box input {
   border: none;
   outline: none;
   background: transparent;
-  font-size: 0.875rem;
-  width: 160px;
+  font-size: 0.85rem;
+  width: 130px;
+  min-width: 0;
   color: var(--text);
+  transition: width 0.15s ease;
+}
+
+.search-box input:focus {
+  width: 170px;
 }
 
 .btn {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  padding: 8px 14px;
+  padding: 7px 12px;
   border-radius: 10px;
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .topbar-inner {
+    flex-wrap: wrap;
+  }
 }
 
 .btn:hover {
