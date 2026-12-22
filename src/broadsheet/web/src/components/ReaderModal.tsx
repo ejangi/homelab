@@ -1,5 +1,7 @@
 import DOMPurify from "dompurify";
 import {
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   ListChecks,
   Lock,
@@ -24,8 +26,11 @@ export interface ReaderPrefs {
 interface Props {
   articleId: string;
   readerPrefs: ReaderPrefs;
+  prevArticleId?: string | null;
+  nextArticleId?: string | null;
   onClose: () => void;
   onOpenArticle: (id: string) => void;
+  onNavigateArticle?: (id: string) => void;
   onStateChanged: () => void;
 }
 
@@ -218,13 +223,17 @@ function prepareReaderHtml(html: string, hasHeroHeader: boolean): string {
 export const ReaderModal: React.FC<Props> = ({
   articleId,
   readerPrefs,
+  prevArticleId = null,
+  nextArticleId = null,
   onClose,
   onOpenArticle,
+  onNavigateArticle,
   onStateChanged,
 }) => {
   const [article, setArticle] = useState<ArticleDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [swipeOffset, setSwipeOffset] = useState(0);
   const { theme, fontSize } = readerPrefs;
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -232,13 +241,64 @@ export const ReaderModal: React.FC<Props> = ({
   const maxScrollRef = useRef(0);
   const activeSecondsRef = useRef(0);
   const flushedRef = useRef(false);
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    locked: "horizontal" | "vertical" | null;
+    skip: boolean;
+  } | null>(null);
+
+  const navigateTo = onNavigateArticle ?? onOpenArticle;
+
+  // Lock background page scroll while reader modal is open
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  // Desktop keyboard navigation: Esc to close, Left/Right arrows for prev/next article
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === "ArrowLeft" && prevArticleId) {
+        e.preventDefault();
+        navigateTo(prevArticleId);
+      } else if (e.key === "ArrowRight" && nextArticleId) {
+        e.preventDefault();
+        navigateTo(nextArticleId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, prevArticleId, nextArticleId, navigateTo]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setSwipeOffset(0);
     maxScrollRef.current = 0;
     activeSecondsRef.current = 0;
     flushedRef.current = false;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
 
     api
       .getArticle(articleId)
@@ -367,61 +427,190 @@ export const ReaderModal: React.FC<Props> = ({
     ]);
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className={`modal-panel reader-modal theme-${theme}`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="reader-toolbar">
-          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-            {article && (
-              <PublisherMark
-                title={article.feed_title}
-                logoUrl={article.feed_logo_url}
-                logoFormat={article.feed_logo_format}
-                onDark={theme === "dark"}
-              />
-            )}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            {article && (
-              <>
-                <FeedbackButtons
-                  variant="surface"
-                  size={15}
-                  value={article.explicit_feedback}
-                  onThumbsUp={() => handleFeedback(article.explicit_feedback > 0 ? 0 : 2)}
-                  onThumbsDown={() => handleFeedback(article.explicit_feedback < 0 ? 0 : -2)}
-                />
-                <BookmarkButton
-                  variant="surface"
-                  size={15}
-                  bookmarked={Boolean(article.bookmarked_at)}
-                  onToggle={handleBookmark}
-                />
-                <button className="btn" title="Copy link" onClick={handleShare}>
-                  <Share2 size={15} />
-                  {copied && <span style={{ fontSize: "0.75rem" }}>Copied</span>}
-                </button>
-                <a
-                  className="btn"
-                  href={stripTrackingParams(article.canonical_url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Open original website"
-                >
-                  <ExternalLink size={15} />
-                </a>
-              </>
-            )}
-            <button className="btn" onClick={onClose} aria-label="Close reader">
-              <X size={16} />
-            </button>
-          </div>
-        </div>
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    const scrollableAncestor = target?.closest("pre, table") as HTMLElement | null;
+    const skip = Boolean(
+      scrollableAncestor && scrollableAncestor.scrollWidth > scrollableAncestor.clientWidth + 4
+    );
+    const t = e.touches[0];
+    touchStartRef.current = {
+      x: t.clientX,
+      y: t.clientY,
+      time: Date.now(),
+      locked: null,
+      skip,
+    };
+  };
 
-        <div className="reader-scroll" ref={scrollRef} onScroll={handleScroll}>
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start || start.skip || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+
+    if (start.locked === null) {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      start.locked = Math.abs(dx) > Math.abs(dy) * 1.4 ? "horizontal" : "vertical";
+    }
+
+    if (start.locked === "horizontal") {
+      const hasTarget = dx > 0 ? Boolean(prevArticleId) : Boolean(nextArticleId);
+      const damped = hasTarget
+        ? Math.max(-88, Math.min(88, dx * 0.42))
+        : Math.max(-22, Math.min(22, dx * 0.14));
+      setSwipeOffset(damped);
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (start && !start.skip && start.locked === "horizontal" && e.changedTouches.length > 0) {
+      const dx = e.changedTouches[0].clientX - start.x;
+      const elapsed = Date.now() - start.time;
+      const triggered = Math.abs(dx) > 65 || (Math.abs(dx) > 36 && elapsed < 260);
+      if (triggered) {
+        if (dx < 0 && nextArticleId) {
+          setSwipeOffset(0);
+          navigateTo(nextArticleId);
+          return;
+        }
+        if (dx > 0 && prevArticleId) {
+          setSwipeOffset(0);
+          navigateTo(prevArticleId);
+          return;
+        }
+      }
+    }
+    setSwipeOffset(0);
+  };
+
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
+    setSwipeOffset(0);
+  };
+
+  const hasSiblingNav = Boolean(prevArticleId || nextArticleId);
+
+  return (
+    <div className="modal-backdrop reader-backdrop" onClick={onClose}>
+      <div className="reader-modal-stage" onClick={(e) => e.stopPropagation()}>
+        {hasSiblingNav && (
+          <button
+            type="button"
+            className="reader-nav-btn reader-nav-prev"
+            disabled={!prevArticleId}
+            aria-label="Previous article"
+            title="Previous article (←)"
+            onClick={() => prevArticleId && navigateTo(prevArticleId)}
+          >
+            <ChevronLeft size={24} />
+          </button>
+        )}
+
+        <div
+          className={`modal-panel reader-modal theme-${theme}`}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchCancel}
+        >
+          <div className="reader-toolbar">
+            <div className="reader-toolbar-left">
+              <button
+                type="button"
+                className="reader-mobile-back-btn"
+                onClick={onClose}
+                aria-label="Back to feed"
+              >
+                <ChevronLeft size={22} />
+              </button>
+              <div className="reader-desktop-publisher">
+                {article && (
+                  <PublisherMark
+                    title={article.feed_title}
+                    logoUrl={article.feed_logo_url}
+                    logoFormat={article.feed_logo_format}
+                    onDark={theme === "dark"}
+                  />
+                )}
+              </div>
+            </div>
+            <div className="reader-toolbar-actions">
+              {article && (
+                <>
+                  <FeedbackButtons
+                    variant="surface"
+                    size={15}
+                    value={article.explicit_feedback}
+                    onThumbsUp={() => handleFeedback(article.explicit_feedback > 0 ? 0 : 2)}
+                    onThumbsDown={() => handleFeedback(article.explicit_feedback < 0 ? 0 : -2)}
+                  />
+                  <BookmarkButton
+                    variant="surface"
+                    size={15}
+                    bookmarked={Boolean(article.bookmarked_at)}
+                    onToggle={handleBookmark}
+                  />
+                  <button className="btn reader-action-btn" title="Copy link" onClick={handleShare}>
+                    <Share2 size={15} />
+                    {copied && <span style={{ fontSize: "0.75rem" }}>Copied</span>}
+                  </button>
+                  <a
+                    className="btn reader-action-btn"
+                    href={stripTrackingParams(article.canonical_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open original website"
+                  >
+                    <ExternalLink size={15} />
+                  </a>
+                </>
+              )}
+              <button
+                className="btn reader-desktop-close-btn"
+                onClick={onClose}
+                aria-label="Close reader"
+                title="Close (Esc)"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+
+          {swipeOffset > 20 && prevArticleId && (
+            <div className="reader-swipe-pill reader-swipe-pill-left" aria-hidden="true">
+              <ChevronLeft size={16} /> Previous
+            </div>
+          )}
+          {swipeOffset < -20 && nextArticleId && (
+            <div className="reader-swipe-pill reader-swipe-pill-right" aria-hidden="true">
+              Next <ChevronRight size={16} />
+            </div>
+          )}
+
+          <div
+            className="reader-scroll"
+            ref={scrollRef}
+            onScroll={handleScroll}
+            style={
+              swipeOffset !== 0
+                ? {
+                    transform: `translateX(${swipeOffset}px)`,
+                    transition: "none",
+                  }
+                : {
+                    transform: "translateX(0px)",
+                    transition: "transform 0.18s ease-out",
+                  }
+            }
+          >
           {loading && <p>Loading article…</p>}
           {!loading && article && (
             <>
@@ -546,7 +735,21 @@ export const ReaderModal: React.FC<Props> = ({
               )}
             </>
           )}
+          </div>
         </div>
+
+        {hasSiblingNav && (
+          <button
+            type="button"
+            className="reader-nav-btn reader-nav-next"
+            disabled={!nextArticleId}
+            aria-label="Next article"
+            title="Next article (→)"
+            onClick={() => nextArticleId && navigateTo(nextArticleId)}
+          >
+            <ChevronRight size={24} />
+          </button>
+        )}
       </div>
     </div>
   );

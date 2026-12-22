@@ -3,6 +3,7 @@ import {
   Clock,
   Compass,
   LogOut,
+  MoreHorizontal,
   Newspaper,
   Plus,
   RefreshCw,
@@ -13,8 +14,9 @@ import {
   User,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   newEventId,
@@ -193,6 +195,7 @@ export const App: React.FC = () => {
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [viewLoading, setViewLoading] = useState(true);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -202,7 +205,10 @@ export const App: React.FC = () => {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAccountMenuOpen(false);
+      if (e.key === "Escape") {
+        setAccountMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDocClick);
     document.addEventListener("keydown", onKeyDown);
@@ -212,19 +218,26 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const openModalArticle = useCallback((id: string | null) => {
-    setOpenArticleId(id);
-    const url = new URL(window.location.href);
-    if (id) {
-      url.searchParams.set("article", id);
-    } else {
-      url.searchParams.delete("article");
-    }
-    const next = `${url.pathname}${url.search}`;
-    if (window.location.pathname + window.location.search !== next) {
-      window.history.pushState({}, "", next);
-    }
-  }, []);
+  const openModalArticle = useCallback(
+    (id: string | null, opts?: { replace?: boolean }) => {
+      setOpenArticleId(id);
+      const url = new URL(window.location.href);
+      if (id) {
+        url.searchParams.set("article", id);
+      } else {
+        url.searchParams.delete("article");
+      }
+      const next = `${url.pathname}${url.search}`;
+      if (window.location.pathname + window.location.search !== next) {
+        if (opts?.replace) {
+          window.history.replaceState({}, "", next);
+        } else {
+          window.history.pushState({}, "", next);
+        }
+      }
+    },
+    []
+  );
 
   const navigate = useCallback(
     (
@@ -499,10 +512,85 @@ export const App: React.FC = () => {
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
+    setMoreMenuOpen(false);
     navigate("search", { q: searchQuery.trim() });
     const res = await api.search(searchQuery.trim());
     setSearchResults(res.articles);
   };
+
+  const navigableArticleIds = useMemo(() => {
+    const seen = new Set<string>();
+    const addUnique = (ids: string[]) => {
+      const out: string[] = [];
+      for (const id of ids) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          out.push(id);
+        }
+      }
+      return out;
+    };
+    if (tab === "today") {
+      return addUnique(todayBlocks.flatMap((b) => b.articles.map((a) => a.id)));
+    }
+    if (tab === "chronological") {
+      return addUnique(chronoArticles.map((a) => a.id));
+    }
+    if (tab === "channels" && selectedChannel) {
+      return addUnique(channelArticles.map((a) => a.id));
+    }
+    if (tab === "topics" && selectedTopic) {
+      return addUnique(topicArticles.map((a) => a.id));
+    }
+    if (tab === "search") {
+      return addUnique(searchResults.map((a) => a.id));
+    }
+    return [];
+  }, [
+    tab,
+    todayBlocks,
+    chronoArticles,
+    selectedChannel,
+    channelArticles,
+    selectedTopic,
+    topicArticles,
+    searchResults,
+  ]);
+
+  const openArticleIndex = openArticleId ? navigableArticleIds.indexOf(openArticleId) : -1;
+  const prevArticleId = openArticleIndex > 0 ? navigableArticleIds[openArticleIndex - 1] : null;
+  const nextArticleId =
+    openArticleIndex >= 0 && openArticleIndex < navigableArticleIds.length - 1
+      ? navigableArticleIds[openArticleIndex + 1]
+      : null;
+
+  // Prefetch next page when cycling close to the end of an infinite-scroll list
+  useEffect(() => {
+    if (openArticleIndex < 0) return;
+    if (openArticleIndex < navigableArticleIds.length - 2) return;
+    if (tab === "chronological" && chronoHasMore && !chronoLoadingMore) {
+      loadMoreChronological().catch(() => {});
+    } else if (tab === "channels" && selectedChannel && channelHasMore && !channelLoadingMore) {
+      loadMoreChannel().catch(() => {});
+    } else if (tab === "topics" && selectedTopic && topicHasMore && !topicLoadingMore) {
+      loadMoreTopic().catch(() => {});
+    }
+  }, [
+    openArticleIndex,
+    navigableArticleIds.length,
+    tab,
+    chronoHasMore,
+    chronoLoadingMore,
+    loadMoreChronological,
+    selectedChannel,
+    channelHasMore,
+    channelLoadingMore,
+    loadMoreChannel,
+    selectedTopic,
+    topicHasMore,
+    topicLoadingMore,
+    loadMoreTopic,
+  ]);
 
   const handleLogout = async () => {
     await api.logout().catch(() => {});
@@ -1140,20 +1228,44 @@ export const App: React.FC = () => {
         {tab === "search" && (
           <>
             <div className="section-header">
-              <h1 className="section-title">Search: &ldquo;{searchQuery}&rdquo;</h1>
+              <h1 className="section-title">
+                {searchQuery.trim() ? `Search: “${searchQuery}”` : "Search"}
+              </h1>
               <span className="section-subtitle">Hybrid keyword + semantic search</span>
             </div>
-            <div className="compact-list">
-              {searchResults.map((a) => (
-                <CompactArticleRow
-                  key={a.id}
-                  article={a}
-                  onOpen={handleOpenArticle}
-                  onFeedback={handleFeedback}
-                  onBookmark={handleBookmark}
+            <form className="search-page-form" onSubmit={handleSearch}>
+              <div className="probe-input-wrap">
+                <Search size={16} color="var(--text-muted)" />
+                <input
+                  className="probe-input"
+                  placeholder="Search stories, topics, or publishers…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
                 />
-              ))}
-            </div>
+              </div>
+              <button type="submit" className="btn btn-primary">
+                Search
+              </button>
+            </form>
+            {searchResults.length === 0 ? (
+              <div className="empty-state">
+                {searchQuery.trim()
+                  ? "No matching stories found."
+                  : "Enter a keyword or phrase above to search your stories."}
+              </div>
+            ) : (
+              <div className="compact-list">
+                {searchResults.map((a) => (
+                  <CompactArticleRow
+                    key={a.id}
+                    article={a}
+                    onOpen={handleOpenArticle}
+                    onFeedback={handleFeedback}
+                    onBookmark={handleBookmark}
+                  />
+                ))}
+              </div>
+            )}
           </>
         )}
 
@@ -1167,12 +1279,174 @@ export const App: React.FC = () => {
         {tab === "admin" && user.is_admin && <AdminDashboard />}
       </main>
 
+      {moreMenuOpen && (
+        <div
+          className="mobile-more-backdrop"
+          onClick={() => setMoreMenuOpen(false)}
+          role="presentation"
+        >
+          <div
+            className="mobile-more-sheet"
+            role="dialog"
+            aria-label="More navigation"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mobile-more-header">
+              <span className="mobile-more-user">
+                <User size={15} /> {user.display_name}
+              </span>
+              <button
+                type="button"
+                className="btn-ghost mobile-more-close"
+                onClick={() => setMoreMenuOpen(false)}
+                aria-label="Close menu"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form className="mobile-more-search" onSubmit={handleSearch}>
+              <Search size={15} color="var(--text-muted)" />
+              <input
+                placeholder="Search stories…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </form>
+
+            <div className="mobile-more-list">
+              <button
+                type="button"
+                className={`mobile-more-item ${tab === "search" ? "active" : ""}`}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  navigate("search", { q: searchQuery.trim() || undefined });
+                }}
+              >
+                <Search size={18} />
+                <span>Search</span>
+              </button>
+              <button
+                type="button"
+                className="mobile-more-item"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setShowAddFeed(true);
+                }}
+              >
+                <Plus size={18} />
+                <span>Add Feed</span>
+              </button>
+              <button
+                type="button"
+                className={`mobile-more-item ${tab === "profile" ? "active" : ""}`}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  navigate("profile");
+                }}
+              >
+                <User size={18} />
+                <span>Profile &amp; Settings</span>
+              </button>
+              {user.is_admin && (
+                <button
+                  type="button"
+                  className={`mobile-more-item ${tab === "admin" ? "active" : ""}`}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    navigate("admin");
+                  }}
+                >
+                  <Shield size={18} />
+                  <span>Admin</span>
+                </button>
+              )}
+              <div className="account-dropdown-divider" />
+              <button
+                type="button"
+                className="mobile-more-item danger"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  handleLogout();
+                }}
+              >
+                <LogOut size={18} />
+                <span>Log Out</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        <button
+          type="button"
+          className={`mobile-nav-item ${tab === "today" && !moreMenuOpen ? "active" : ""}`}
+          onClick={() => {
+            setMoreMenuOpen(false);
+            navigate("today");
+          }}
+        >
+          <Sparkles size={20} />
+          <span>Today</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item ${tab === "chronological" && !moreMenuOpen ? "active" : ""}`}
+          onClick={() => {
+            setMoreMenuOpen(false);
+            navigate("chronological");
+          }}
+        >
+          <Clock size={20} />
+          <span>Chrono</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item ${tab === "topics" && !moreMenuOpen ? "active" : ""}`}
+          onClick={() => {
+            setMoreMenuOpen(false);
+            navigate("topics", { topic: null });
+          }}
+        >
+          <Compass size={20} />
+          <span>Topics</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item ${tab === "channels" && !moreMenuOpen ? "active" : ""}`}
+          onClick={() => {
+            setMoreMenuOpen(false);
+            navigate("channels");
+          }}
+        >
+          <Newspaper size={20} />
+          <span>Channels</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item ${
+            moreMenuOpen || tab === "search" || tab === "profile" || tab === "admin"
+              ? "active"
+              : ""
+          }`}
+          aria-expanded={moreMenuOpen}
+          onClick={() => setMoreMenuOpen((o) => !o)}
+        >
+          <MoreHorizontal size={20} />
+          <span>More</span>
+        </button>
+      </nav>
+
       {openArticleId && (
         <ReaderModal
           articleId={openArticleId}
           readerPrefs={readerPrefs}
+          prevArticleId={prevArticleId}
+          nextArticleId={nextArticleId}
           onClose={() => openModalArticle(null)}
           onOpenArticle={(id) => openModalArticle(id)}
+          onNavigateArticle={(id) => openModalArticle(id, { replace: true })}
           onStateChanged={() => loadCurrentView().catch(() => {})}
         />
       )}
