@@ -32,7 +32,7 @@ pub fn parse_pgvector(s: &str) -> Vec<f32> {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ArticleClassification {
-    /// 1 to 2 normalized editorial topic tags. Strongly prefer canonical topics: "Artificial Intelligence", "Cybersecurity", "Software & Cloud", "Consumer Tech", "Science & Space", "Energy & Climate", "Motoring & EVs", "Music & Audio", "Gaming", "Film, TV & Culture", "Business & Economy", "Australia & Local", "World News", "Motorsport", "Football & Soccer", "Basketball", "Cycling & Outdoors", "Health & Wellness".
+    /// 1 to 2 broad top-level editorial topic tags in Title Case (1-3 words, no commas). Strongly prefer picking verbatim from the provided Existing Topics list; only create a new topic for a major recurring beat not covered by any existing topic. Never use brand names, person names, or narrow sub-topics.
     pub topics: Vec<String>,
     /// Editorial significance from 1 (trivial/clickbait) to 10 (major breaking event or landmark deep dive)
     pub importance_score: u8,
@@ -107,16 +107,178 @@ const TOPIC_PROTOTYPES: &[(&str, &str)] = &[
     ("Motoring & EVs", "search_query: new car review electric vehicle SUV sedan hatchback dealership automotive test drive"),
     ("Music & Audio", "search_query: guitar pedalboard audio production Logic Pro synthesizers studio recording music gear amplifiers"),
     ("Gaming", "search_query: video games gaming consoles PlayStation Xbox Nintendo PC games Star Citizen esports"),
-    ("Film, TV & Culture", "search_query: movies film review cinema television series streaming Netflix Marvel Avengers actors pop culture"),
+    ("Film & TV", "search_query: movies film review cinema television series streaming Netflix Marvel Avengers actors pop culture"),
     ("Business & Economy", "search_query: business management leadership stock markets finance economy startups investing corporate strategy"),
     ("Australia & Local", "search_query: Australia Brisbane Queensland Sydney Melbourne Australian government NBN infrastructure"),
-    ("World News", "search_query: international geopolitics foreign policy diplomacy elections war government parliament"),
+    ("World News", "search_query: international geopolitics foreign policy diplomacy elections war international affairs"),
+    ("Politics", "search_query: politics parliament elections policy lawmakers prime minister president congress senate"),
+    ("Law & Safety", "search_query: crime police courts legal investigation public safety emergency rescue law enforcement"),
     ("Motorsport", "search_query: Formula 1 Formula E McLaren Supercars grand prix motorsport racing championship"),
     ("Football & Soccer", "search_query: football soccer Premier League Arsenal PSG FIFA World Cup Socceroos A-League"),
     ("Basketball", "search_query: basketball NBA Golden State Warriors NBL Brisbane Bullets playoffs"),
+    ("Cricket", "search_query: cricket Test match Ashes BBL T20 ODI bowling batting wicket"),
     ("Cycling & Outdoors", "search_query: mountain biking cycling trails bicycles outdoor gear hiking adventure"),
     ("Health & Wellness", "search_query: health medicine cancer research medical breakthroughs clinical trials fitness nutrition"),
 ];
+
+fn to_title_case_topic(raw: &str) -> String {
+    const MINOR: &[&str] = &["and", "or", "of", "in", "on", "for", "the", "to", "a", "an", "&"];
+    let cleaned = raw
+        .trim()
+        .trim_matches(|c: char| c == '"' || c == '\'' || c == '#' || c == ',' || c == '.')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    cleaned
+        .split(' ')
+        .enumerate()
+        .map(|(i, w)| {
+            if w.chars().all(|c| c.is_uppercase() || !c.is_alphabetic()) && w.len() <= 4 {
+                return w.to_string(); // preserve acronyms like AI, EVs, TV, F1, NBA
+            }
+            let lower = w.to_lowercase();
+            if i > 0 && MINOR.contains(&lower.as_str()) {
+                return lower;
+            }
+            let mut chars = lower.chars();
+            match chars.next() {
+                None => String::new(),
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn canonical_topic_alias(lower: &str) -> Option<&'static str> {
+    match lower {
+        "ai" | "machine learning" | "llm" | "llms" | "generative ai" => Some("Artificial Intelligence"),
+        "security" | "infosec" | "data privacy" | "privacy" | "digital safety" | "surveillance capitalism" => Some("Cybersecurity"),
+        "software" | "cloud" | "cloud computing" | "programming" | "devops" | "open source" => Some("Software & Cloud"),
+        "tech" | "technology" | "gadgets" | "hardware" | "smartphones" | "digital content" => Some("Consumer Tech"),
+        "science" | "space" | "astronomy" | "physics" | "biology" | "marine biology" => Some("Science & Space"),
+        "climate" | "climate change" | "environment" | "conservation" | "renewable energy" | "energy" | "energy efficiency" => Some("Energy & Climate"),
+        "automotive" | "cars" | "evs" | "electric vehicles" | "vehicle reviews" | "vehicle recalls" | "automotive media" | "motoring" => Some("Motoring & EVs"),
+        "music" | "audio" | "guitar" | "guitars" | "music gear" | "music history" | "guitar sales" | "music production" => Some("Music & Audio"),
+        "video games" | "games" | "esports" => Some("Gaming"),
+        "film, tv & culture" | "tv & culture" | "film" | "movies" | "tv" | "television" | "entertainment" | "pop culture" | "streaming" | "streaming services" | "science fiction" => Some("Film & TV"),
+        "business" | "economy" | "finance" | "markets" | "stock market" | "banking" | "retail" | "housing" | "cost of living" | "supply chain" | "manufacturing" | "global economy" | "market trends" | "corporate restructuring" | "digital economy" | "wall street" | "asx" => Some("Business & Economy"),
+        "australia" | "local news" | "bushfires" | "weather" | "community" | "social issues" | "aged care" | "immigration" | "public policy" | "government administration" => Some("Australia & Local"),
+        "international relations" | "geopolitics" | "diplomacy" | "foreign policy" | "global affairs" | "humanitarian crisis" | "military strategy" | "european security" | "war economy" => Some("World News"),
+        "international politics" | "arctic politics" | "government" => Some("Politics"),
+        "crime" | "public safety" | "law enforcement" | "criminal investigation" | "legal" | "legal affairs" | "legal developments" | "domestic violence" | "missing persons" | "rescue operations" => Some("Law & Safety"),
+        "f1" | "formula 1" | "formula e" | "supercars" | "racing" => Some("Motorsport"),
+        "football" | "soccer" | "premier league" | "world cup" => Some("Football & Soccer"),
+        "nba" | "nbl" | "fiba" => Some("Basketball"),
+        "mountain biking" | "cycling" | "cycling technology" | "electric bikes" | "electric mountain bikes" | "outdoors" => Some("Cycling & Outdoors"),
+        "health" | "wellness" | "healthcare" | "mental health" | "medicine" => Some("Health & Wellness"),
+        _ => None,
+    }
+}
+
+async fn load_existing_topics(state: &AppState) -> Vec<String> {
+    let mut topics: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    if let Ok(rows) = sqlx::query(
+        r#"
+        SELECT t AS topic
+        FROM broadsheet_articles, unnest(topics) AS t
+        GROUP BY t
+        HAVING count(*) >= 2
+        ORDER BY count(*) DESC, t ASC
+        LIMIT 45
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await
+    {
+        for r in rows {
+            let t: String = r.get("topic");
+            let key = t.to_lowercase();
+            if seen.insert(key) {
+                topics.push(t);
+            }
+        }
+    }
+
+    for (name, _) in TOPIC_PROTOTYPES {
+        let key = name.to_lowercase();
+        if seen.insert(key) {
+            topics.push((*name).to_string());
+        }
+    }
+    topics
+}
+
+async fn consolidate_llm_topics(
+    state: &AppState,
+    raw_topics: &[String],
+    existing_topics: &[String],
+    existing_vecs: &[(String, Vec<f32>)],
+) -> Vec<String> {
+    let mut result: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for raw in raw_topics {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+
+        // 1) Exact case-insensitive match against existing topics
+        let mut resolved = existing_topics
+            .iter()
+            .find(|e| e.to_lowercase() == lower)
+            .cloned();
+
+        // 2) Alias table match
+        if resolved.is_none() {
+            if let Some(alias) = canonical_topic_alias(&lower) {
+                resolved = Some(alias.to_string());
+            }
+        }
+
+        // 3) Semantic similarity snap against existing topics via fastembed (>= 0.80 cosine)
+        if resolved.is_none() && !existing_vecs.is_empty() {
+            if let Ok(mut vecs) =
+                embed_texts(state, vec![format!("search_query: {}", trimmed)]).await
+            {
+                if let Some(mut cand) = vecs.pop() {
+                    normalize_vec(&mut cand);
+                    let best = existing_vecs
+                        .iter()
+                        .map(|(name, ev)| {
+                            let dot: f32 = cand.iter().zip(ev.iter()).map(|(a, b)| a * b).sum();
+                            (name, dot)
+                        })
+                        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                    if let Some((best_name, score)) = best {
+                        if score >= 0.80 {
+                            resolved = Some(best_name.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4) Genuine new top-level topic: enforce Title Case and concise length
+        let final_topic = resolved.unwrap_or_else(|| to_title_case_topic(trimmed));
+        let word_count = final_topic.split_whitespace().count();
+        if final_topic.is_empty() || word_count > 4 || final_topic.len() > 36 {
+            continue;
+        }
+        if seen.insert(final_topic.to_lowercase()) {
+            result.push(final_topic);
+            if result.len() >= 2 {
+                break;
+            }
+        }
+    }
+
+    result
+}
 
 async fn get_topic_prototype_vectors(state: &AppState) -> anyhow::Result<Vec<(&'static str, Vec<f32>)>> {
     let inputs: Vec<String> = TOPIC_PROTOTYPES.iter().map(|(_, q)| (*q).to_string()).collect();
@@ -371,6 +533,36 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
         state.config.lm_studio_url.trim_end_matches('/')
     );
 
+    // Load live existing top-level topics from Postgres and pre-embed them once per batch
+    // so Gemma 4 strongly prefers existing topics while still able to introduce new broad beats.
+    let existing_topics = load_existing_topics(state).await;
+    let existing_topics_csv = existing_topics.join(", ");
+    let existing_topic_vecs: Vec<(String, Vec<f32>)> = if !existing_topics.is_empty() {
+        let inputs: Vec<String> = existing_topics
+            .iter()
+            .map(|t| format!("search_query: {}", t))
+            .collect();
+        match embed_texts(state, inputs).await {
+            Ok(mut vecs) => {
+                for v in &mut vecs {
+                    normalize_vec(v);
+                }
+                existing_topics.iter().cloned().zip(vecs.into_iter()).collect()
+            }
+            Err(_) => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+
+    let system_prompt = format!(
+        "You are a sharp, no-nonsense editorial news curator. Output strict JSON matching the schema.\n\
+- editorial_blurb: Neutral, informative 18-25 word summary for magazine cards.\n\
+- importance_score: Integer 1 (trivial) to 10 (major breaking/landmark); typical solid news is 5-7.\n\
+- topics: Pick 1-2 broad, top-level topics. STRONGLY PREFER picking verbatim from this Existing Topics list: [{existing_topics_csv}]. Only invent a new topic if the article clearly belongs to a major, recurring top-level beat not covered by any existing topic (e.g. 'Tennis', 'Architecture'). NEVER use brand/company names (e.g. BYD, Volvo, Apple, SRAM), person names (e.g. Paul McCartney, Steve Smith), single cities/countries, or narrow sub-topics (e.g. Electric Mountain Bikes, Vehicle Recalls, Blues Guitar) — map those to the broader existing topic. Use concise Title Case (1-3 words, no commas).\n\
+- brass_tacks: 1 to 6 crisp, self-contained bullet points capturing what actually matters to a busy human reader (use 1-2 for short briefs, 3-4 for standard articles, up to 6 only for long deep dives — never pad with filler). Focus on concrete facts: what happened, key numbers/prices/specs/dates, who is affected, and real-world impact or takeaways. STRICT RULES: Write direct factual statements; NEVER start with 'This article...', 'The author...', 'The report...', or 'In summary...'; NEVER repeat the headline verbatim; NEVER include teasing cliffhangers or markdown bullets."
+    );
+
     let mut completed = 0usize;
     for r in rows {
         let article_id: Uuid = r.get("id");
@@ -429,11 +621,7 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are a sharp, no-nonsense editorial news curator. Output strict JSON matching the schema.\n\
-- editorial_blurb: Neutral, informative 18-25 word summary for magazine cards.\n\
-- importance_score: Integer 1 (trivial) to 10 (major breaking/landmark); typical solid news is 5-7.\n\
-- topics: Pick 1-2 broad canonical topics from: Artificial Intelligence, Cybersecurity, Software & Cloud, Consumer Tech, Science & Space, Energy & Climate, Motoring & EVs, Music & Audio, Gaming, Film, TV & Culture, Business & Economy, Australia & Local, World News, Motorsport, Football & Soccer, Basketball, Cycling & Outdoors, Health & Wellness.\n\
-- brass_tacks: 1 to 6 crisp, self-contained bullet points capturing what actually matters to a busy human reader (use 1-2 for short briefs, 3-4 for standard articles, up to 6 only for long deep dives — never pad with filler). Focus on concrete facts: what happened, key numbers/prices/specs/dates, who is affected, and real-world impact or takeaways. STRICT RULES: Write direct factual statements; NEVER start with 'This article...', 'The author...', 'The report...', or 'In summary...'; NEVER repeat the headline verbatim; NEVER include teasing cliffhangers or markdown bullets."
+                    "content": system_prompt
                 },
                 {
                     "role": "user",
@@ -483,13 +671,13 @@ pub async fn process_stage2_llm_batch(state: &AppState) -> anyhow::Result<usize>
             };
             let importance = cls.importance_score.clamp(1, 10) as i16;
             let hero_approved = hero_image_eligible && cls.hero_visual_approved;
-            let topics: Vec<String> = cls
-                .topics
-                .iter()
-                .map(|t| t.trim().to_string())
-                .filter(|t| !t.is_empty())
-                .take(3)
-                .collect();
+            let topics = consolidate_llm_topics(
+                state,
+                &cls.topics,
+                &existing_topics,
+                &existing_topic_vecs,
+            )
+            .await;
             let brass_tacks: Vec<String> = cls
                 .brass_tacks
                 .iter()
