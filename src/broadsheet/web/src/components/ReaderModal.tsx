@@ -17,6 +17,7 @@ import {
 } from "../api/client";
 import { BookmarkButton, FeedbackButtons } from "./FeedbackButtons";
 import { PublisherMark } from "./PublisherMark";
+import { trackExternalReadStart } from "../utils/externalReadTracker";
 
 export interface ReaderPrefs {
   theme: "light" | "sepia" | "dark";
@@ -568,6 +569,7 @@ export const ReaderModal: React.FC<Props> = ({
                     target="_blank"
                     rel="noopener noreferrer"
                     title="Open original website"
+                    onClick={() => trackExternalReadStart(article.id)}
                   >
                     <ExternalLink size={15} />
                   </a>
@@ -685,6 +687,7 @@ export const ReaderModal: React.FC<Props> = ({
                     href={stripTrackingParams(article.canonical_url)}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => trackExternalReadStart(article.id)}
                   >
                     Open Original Article <ExternalLink size={14} />
                   </a>

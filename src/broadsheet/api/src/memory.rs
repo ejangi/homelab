@@ -198,9 +198,14 @@ pub async fn record_preference_signal(
     if let Some(a) = author.filter(|s| !s.trim().is_empty()) {
         entities.push(("author", a));
     }
-    for t in topics {
-        if !t.trim().is_empty() {
-            entities.push(("topic", t));
+    // Only apply positive article-level signals to broad topics; negative article
+    // feedback targets the semantic taste cluster, feed, author, and story_type
+    // without penalizing the entire topic.
+    if weight > 0.0 {
+        for t in topics {
+            if !t.trim().is_empty() {
+                entities.push(("topic", t));
+            }
         }
     }
 
@@ -291,7 +296,12 @@ pub async fn refresh_user_dossier(state: &AppState, user_id: Uuid) -> anyhow::Re
         FROM broadsheet_user_article_states uas
         JOIN broadsheet_articles a ON a.id = uas.article_id
         WHERE uas.user_id = $1
-          AND (uas.explicit_feedback > 0 OR uas.bookmarked_at IS NOT NULL OR uas.dwell_seconds >= a.expected_read_seconds * 0.65)
+          AND (
+              uas.explicit_feedback > 0
+              OR uas.bookmarked_at IS NOT NULL
+              OR (uas.max_scroll_depth >= 0.50 AND uas.dwell_seconds >= 4)
+              OR uas.dwell_seconds >= 10
+          )
         ORDER BY uas.updated_at DESC
         LIMIT 15
         "#,
@@ -306,7 +316,7 @@ pub async fn refresh_user_dossier(state: &AppState, user_id: Uuid) -> anyhow::Re
         FROM broadsheet_user_article_states uas
         JOIN broadsheet_articles a ON a.id = uas.article_id
         WHERE uas.user_id = $1
-          AND (uas.explicit_feedback < 0 OR (uas.dwell_seconds > 0 AND uas.dwell_seconds < 8 AND uas.max_scroll_depth < 0.15))
+          AND uas.explicit_feedback < 0
         ORDER BY uas.updated_at DESC
         LIMIT 10
         "#,
@@ -347,7 +357,7 @@ pub async fn refresh_user_dossier(state: &AppState, user_id: Uuid) -> anyhow::Re
 
     let raw_history = serde_json::json!({
         "liked_articles": pos_list,
-        "disliked_or_bounced_articles": neg_list,
+        "disliked_articles": neg_list,
         "top_affinities": aff_list,
     })
     .to_string();

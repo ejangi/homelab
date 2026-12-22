@@ -38,6 +38,7 @@ import { CompactArticleRow, MagazineBlockView } from "./components/MagazineCards
 import { PublisherMark } from "./components/PublisherMark";
 import { PullToRefreshIndicator, usePullToRefresh } from "./components/PullToRefresh";
 import { ReaderModal, stripTrackingParams, type ReaderPrefs } from "./components/ReaderModal";
+import { initExternalReadTracker, trackExternalReadStart } from "./utils/externalReadTracker";
 
 type Tab = "today" | "topics" | "channels" | "chronological" | "profile" | "admin" | "search";
 
@@ -550,8 +551,14 @@ export const App: React.FC = () => {
     refreshCurrentView
   );
 
+  useEffect(() => {
+    if (!user) return;
+    return initExternalReadTracker();
+  }, [user]);
+
   const handleOpenArticle = (a: ArticleSummaryDto) => {
     if (a.is_paywalled) {
+      trackExternalReadStart(a.id);
       window.open(stripTrackingParams(a.canonical_url), "_blank", "noopener,noreferrer");
       api
         .sendEvents([

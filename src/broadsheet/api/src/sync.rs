@@ -218,17 +218,16 @@ pub async fn ingest_sync_events(
         }
 
         // Ensure article exists
-        let art_row = sqlx::query(
-            "SELECT expected_read_seconds FROM broadsheet_articles WHERE id = $1",
+        let art_exists: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT id FROM broadsheet_articles WHERE id = $1",
         )
         .bind(ev.article_id)
         .fetch_optional(&state.pool)
         .await?;
 
-        let Some(art_row) = art_row else {
+        if art_exists.is_none() {
             continue;
-        };
-        let expected_read_seconds: i32 = art_row.get::<i32, _>("expected_read_seconds").max(20);
+        }
 
         // Ensure state row exists
         sqlx::query(
@@ -256,7 +255,7 @@ pub async fn ingest_sync_events(
                     SET dwell_seconds = dwell_seconds + $3,
                         max_scroll_depth = GREATEST(max_scroll_depth, $4),
                         first_seen_at = COALESCE(first_seen_at, $5),
-                        read_at = CASE WHEN $4 >= 0.70 OR (dwell_seconds + $3) >= 10 THEN COALESCE(read_at, $5) ELSE read_at END,
+                        read_at = CASE WHEN $4 >= 0.50 OR (dwell_seconds + $3) >= 4 THEN COALESCE(read_at, $5) ELSE read_at END,
                         updated_at = now()
                     WHERE user_id = $1 AND article_id = $2
                     RETURNING dwell_seconds, max_scroll_depth
@@ -272,11 +271,13 @@ pub async fn ingest_sync_events(
 
                 let total_dwell: i32 = updated.get("dwell_seconds");
                 let total_scroll: f32 = updated.get("max_scroll_depth");
-                let ratio = (total_dwell as f32) / (expected_read_seconds as f32);
-                if ratio >= 0.65 && total_scroll >= 0.70 {
+                // Standard Brass Tacks read (dwell >= 4s) gives +0.4;
+                // scrolling past 50% of the article with dwell >= 4s earns bonus points (+1.0).
+                // Quick closes have no bounce penalty.
+                if total_scroll >= 0.50 && total_dwell >= 4 {
                     signal_weight = 1.0;
-                } else if total_dwell > 0 && total_dwell < 8 && total_scroll < 0.15 {
-                    signal_weight = -0.6;
+                } else if total_dwell >= 4 || total_scroll >= 0.50 {
+                    signal_weight = 0.4;
                 }
             }
             "mark_read" => {
