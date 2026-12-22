@@ -123,4 +123,17 @@ export const EDITORIAL_SHIMS: SiteShim[] = [
     excludePattern: /\/news\/(all|men|women|academy|club)\b/i,
     stripQueryParams: true,
   }),
+
+  createLinkListShim({
+    id: "gearpatrol",
+    name: "Gear Patrol",
+    matchDomains: ["www.gearpatrol.com", "gearpatrol.com"],
+    author: "Gear Patrol",
+    fetchMode: "browser",
+    linkPattern:
+      /^\/(?:watches|audio|tech|cars|motorcycles|outdoors|briefings|style|home|food|drinks|fitness|deals|gift-guides|travel|culture)\/(?:[a-z0-9-]+\/)?[a-z0-9]+-[a-z0-9-]+/i,
+    excludePattern: /\/(?:search|author|tag|about|best-deals|a\d+)\b/i,
+    stripQueryParams: true,
+    minTitleLength: 18,
+  }),
 ];
