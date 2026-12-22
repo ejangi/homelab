@@ -39,6 +39,7 @@ const FOLLOW_HREF_RE =
   /news\.google\.com\/publications|apple\.news\/|flipboard\.com\/@|twitter\.com\/intent|x\.com\/intent|facebook\.com\/sharer|linkedin\.com\/share|reddit\.com\/submit/i;
 const BADGE_IMG_RE =
   /(follow[\s%_-]+(?:us|google|apple|on)|google[\s%_-]+news|apple[\s%_-]+news|subscribe[\s%_-]+button|doubleclick\.net|google-analytics\.com|googletagmanager\.com|scorecardresearch\.com|quantserve\.com|facebook\.com\/tr\b|t\.co\/i\/adsct|bat\.bing\.com)/i;
+const ASCII_RULE_RE = /^([_=\-*~─━—–])(?:\s*\1){4,}$/;
 
 const TRACKING_PARAMS = new Set([
   "fbclid",
@@ -181,11 +182,33 @@ function prepareReaderHtml(html: string, hasHeroHeader: boolean): string {
         img.setAttribute("referrerpolicy", "no-referrer");
       }
     }
-    for (const div of Array.from(doc.body.querySelectorAll("div, p"))) {
-      const txt = (div.textContent || "").replace(/\s+/g, " ").trim();
-      if (!div.querySelector("img") && (txt === "" || /^by\s*$/i.test(txt))) {
-        div.remove();
+    for (const el of Array.from(doc.body.querySelectorAll("div, p"))) {
+      if (!el.isConnected) continue;
+      const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (!el.querySelector("img, hr, table, pre") && (txt === "" || /^by\s*$/i.test(txt))) {
+        el.remove();
+        continue;
       }
+      if (
+        !el.querySelector("img, a, table, pre") &&
+        ASCII_RULE_RE.test(txt)
+      ) {
+        el.replaceWith(doc.createElement("hr"));
+      }
+    }
+
+    // Wrap top-level tables so wide tables scroll horizontally inside their own container
+    for (const table of Array.from(doc.body.querySelectorAll("table"))) {
+      if (
+        table.parentElement?.classList.contains("reader-table-wrap") ||
+        table.parentElement?.closest("table")
+      ) {
+        continue;
+      }
+      const wrap = doc.createElement("div");
+      wrap.className = "reader-table-wrap";
+      table.parentNode?.insertBefore(wrap, table);
+      wrap.appendChild(table);
     }
 
     // 2. Remove duplicate leading hero image if reader already renders hero header
@@ -434,7 +457,7 @@ export const ReaderModal: React.FC<Props> = ({
       return;
     }
     const target = e.target as HTMLElement | null;
-    const scrollableAncestor = target?.closest("pre, table") as HTMLElement | null;
+    const scrollableAncestor = target?.closest("pre, .reader-table-wrap, table") as HTMLElement | null;
     const skip = Boolean(
       scrollableAncestor && scrollableAncestor.scrollWidth > scrollableAncestor.clientWidth + 4
     );
