@@ -1,3 +1,4 @@
+import { anthropicNewsShim } from "./anthropic-news.js";
 import { EDITORIAL_SHIMS } from "./editorial-shims.js";
 import { jsArticleListShim } from "./js-news-shim.js";
 import { pumaMclarenShim } from "./puma-mclaren.js";
@@ -7,6 +8,7 @@ import type { SiteShim } from "./types.js";
 export const SHIMS: SiteShim[] = [
   pumaMclarenShim,
   theIconicShim,
+  anthropicNewsShim,
   ...EDITORIAL_SHIMS,
   jsArticleListShim,
 ];
