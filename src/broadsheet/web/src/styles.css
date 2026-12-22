@@ -507,15 +507,18 @@ button {
   border-radius: var(--radius);
   border: 1px solid var(--border);
   overflow: hidden;
+  display: grid;
+  grid-template-columns: 1fr;
 }
 
 .compact-row {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 16px 20px;
+  gap: 14px;
+  padding: 15px 18px;
   border-bottom: 1px solid var(--border);
   cursor: pointer;
+  min-width: 0;
 }
 
 .compact-row:last-child {
@@ -527,11 +530,30 @@ button {
 }
 
 .compact-thumb {
-  width: 84px;
-  height: 84px;
+  width: 80px;
+  height: 80px;
   border-radius: 10px;
   object-fit: cover;
   flex-shrink: 0;
+}
+
+@media (min-width: 860px) {
+  .compact-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .compact-row:nth-child(odd) {
+    border-right: 1px solid var(--border);
+  }
+
+  .compact-row:nth-last-child(2):nth-child(odd) {
+    border-bottom: none;
+  }
+
+  .compact-row:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    border-right: none;
+  }
 }
 
 .highlight-card {
