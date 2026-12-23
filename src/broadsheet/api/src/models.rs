@@ -63,6 +63,7 @@ pub struct UpdateFeedRequest {
     pub custom_title: Option<String>,
     pub folder: Option<String>,
     pub is_muted: Option<bool>,
+    pub poll_interval_minutes: Option<i32>,
     pub brand_color_hex: Option<String>,
     pub logo_svg_override: Option<String>,
 }
@@ -77,6 +78,7 @@ pub struct FeedSubscriptionDto {
     pub description: Option<String>,
     pub folder: Option<String>,
     pub is_muted: bool,
+    pub poll_interval_minutes: i32,
     pub status: String,
     pub shim_id: Option<String>,
     pub logo_url: Option<String>,
@@ -247,6 +249,55 @@ pub struct AffinityDto {
     pub display_label: String,
     pub score: f32,
     pub last_updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NotificationPrefsDto {
+    pub enabled: bool,
+    pub locations: Vec<String>,
+    pub watch_topics: Vec<String>,
+    pub muted_topics: Vec<String>,
+    pub include_interesting: bool,
+    pub min_breaking_importance: i16,
+    pub min_local_importance: i16,
+    pub min_interesting_importance: i16,
+    pub webhook_configured: bool,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateNotificationPrefsRequest {
+    pub enabled: bool,
+    #[serde(default)]
+    pub locations: Vec<String>,
+    #[serde(default)]
+    pub watch_topics: Vec<String>,
+    #[serde(default)]
+    pub muted_topics: Vec<String>,
+    #[serde(default = "default_true")]
+    pub include_interesting: bool,
+    pub min_breaking_importance: Option<i16>,
+    pub min_local_importance: Option<i16>,
+    pub min_interesting_importance: Option<i16>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AlertDeliveryDto {
+    pub id: Uuid,
+    pub article_id: Uuid,
+    pub article_title: String,
+    pub feed_title: String,
+    pub tier: String,
+    pub reason: String,
+    pub status: String,
+    pub attempts: i32,
+    pub last_error: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub sent_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]

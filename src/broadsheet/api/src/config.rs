@@ -22,6 +22,8 @@ pub struct Config {
     pub session_secret: String,
     pub secure_cookies: bool,
     pub enable_background_workers: bool,
+    pub alert_webhook_url: Option<String>,
+    pub alert_webhook_secret: Option<String>,
 }
 
 impl Config {
@@ -71,6 +73,8 @@ impl Config {
             enable_background_workers: env_opt("ENABLE_BACKGROUND_WORKERS")
                 .map(|v| v != "false" && v != "0")
                 .unwrap_or(true),
+            alert_webhook_url: env_opt("ALERT_WEBHOOK_URL"),
+            alert_webhook_secret: env_opt("ALERT_WEBHOOK_SECRET"),
         })
     }
 }

@@ -40,6 +40,7 @@ export interface FeedSubscriptionDto {
   description: string | null;
   folder: string | null;
   is_muted: boolean;
+  poll_interval_minutes: number;
   status: string;
   shim_id: string | null;
   logo_url: string | null;
@@ -130,6 +131,33 @@ export interface AffinityDto {
   display_label: string;
   score: number;
   last_updated_at: string;
+}
+
+export interface NotificationPrefsDto {
+  enabled: boolean;
+  locations: string[];
+  watch_topics: string[];
+  muted_topics: string[];
+  include_interesting: boolean;
+  min_breaking_importance: number;
+  min_local_importance: number;
+  min_interesting_importance: number;
+  webhook_configured: boolean;
+  updated_at: string | null;
+}
+
+export interface AlertDeliveryDto {
+  id: string;
+  article_id: string;
+  article_title: string;
+  feed_title: string;
+  tier: string;
+  reason: string;
+  status: string;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  sent_at: string | null;
 }
 
 export interface ProfileMemoryResponse {
@@ -289,6 +317,7 @@ export const api = {
       custom_title?: string;
       folder?: string;
       is_muted?: boolean;
+      poll_interval_minutes?: number;
       brand_color_hex?: string;
       logo_svg_override?: string;
     }
@@ -350,6 +379,28 @@ export const api = {
     apiFetch<{ ok: boolean }>("/profile/memory/affinity", {
       method: "DELETE",
       body: JSON.stringify({ entity_type, entity_value }),
+    }),
+  getNotificationPrefs: () =>
+    apiFetch<NotificationPrefsDto>("/profile/notifications"),
+  updateNotificationPrefs: (payload: {
+    enabled: boolean;
+    locations: string[];
+    watch_topics: string[];
+    muted_topics: string[];
+    include_interesting: boolean;
+    min_breaking_importance?: number;
+    min_local_importance?: number;
+    min_interesting_importance?: number;
+  }) =>
+    apiFetch<NotificationPrefsDto>("/profile/notifications", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  getAlertHistory: () =>
+    apiFetch<AlertDeliveryDto[]>("/profile/notifications/history"),
+  sendTestAlert: () =>
+    apiFetch<{ ok: boolean; alert_id: string }>("/profile/notifications/test", {
+      method: "POST",
     }),
   adminOverview: () => apiFetch<AdminOverviewResponse>("/admin/overview"),
   adminCreateInvite: (payload: { username: string; display_name: string; is_admin: boolean }) =>

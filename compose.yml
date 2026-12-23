@@ -67,6 +67,8 @@ services:
       # Internal Matrix notification service
       - MATRIX_SERVICE_URL=${MATRIX_SERVICE_URL}
       - MATRIX_SERVICE_API_KEY=${MATRIX_SERVICE_API_KEY}
+      # Shared secret for Broadsheet -> n8n breaking news alert webhook
+      - BROADSHEET_ALERT_WEBHOOK_SECRET=${BROADSHEET_ALERT_WEBHOOK_SECRET:-}
       # Internal Goodreads genres scraper API
       - GOODREADS_API_URL=${GOODREADS_API_URL:-http://goodreads-api:8080}
       # Authenticated host-local service that publishes desktop notifications
@@ -677,6 +679,8 @@ services:
       ANDROID_PACKAGE_NAME: "${BROADSHEET_ANDROID_PACKAGE_NAME:-}"
       ANDROID_SHA256_CERT_FINGERPRINT: "${BROADSHEET_ANDROID_SHA256_CERT_FINGERPRINT:-}"
       SESSION_SECRET: "${BROADSHEET_SESSION_SECRET:?Set BROADSHEET_SESSION_SECRET in .env}"
+      ALERT_WEBHOOK_URL: "${BROADSHEET_ALERT_WEBHOOK_URL:-}"
+      ALERT_WEBHOOK_SECRET: "${BROADSHEET_ALERT_WEBHOOK_SECRET:-}"
       TZ: Australia/Brisbane
     volumes:
       - broadsheet_media:/data/media

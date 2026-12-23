@@ -1,5 +1,6 @@
 mod admin;
 mod ai;
+mod alerts;
 mod articles;
 mod auth;
 mod composer;
@@ -18,7 +19,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use axum::{
     http::{header, HeaderValue},
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
     Json, Router,
 };
 use clap::{Parser, Subcommand};
@@ -230,6 +231,18 @@ async fn main() -> anyhow::Result<()> {
                     "/profile/memory/affinity",
                     post(memory::adjust_affinity).delete(memory::delete_affinity),
                 )
+                .route(
+                    "/profile/notifications",
+                    get(alerts::get_notification_prefs).put(alerts::update_notification_prefs),
+                )
+                .route(
+                    "/profile/notifications/history",
+                    get(alerts::list_alert_history),
+                )
+                .route(
+                    "/profile/notifications/test",
+                    post(alerts::send_test_alert),
+                )
                 .route("/admin/overview", get(admin::get_overview))
                 .route("/admin/invites", post(admin::create_user_invite))
                 .route("/admin/actions/poll-due", post(admin::trigger_poll_due))
@@ -341,6 +354,18 @@ fn spawn_background_workers(state: AppState) {
             interval.tick().await;
             if let Err(e) = memory::refresh_due_dossiers(&st_dos).await {
                 warn!(error = %e, "Dossier refresh worker error");
+            }
+        }
+    });
+
+    // Alert Outbox Webhook Dispatcher (every 10s)
+    let st_alerts = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(10));
+        loop {
+            interval.tick().await;
+            if let Err(e) = alerts::dispatch_pending_alerts(&st_alerts).await {
+                warn!(error = %e, "Alert outbox dispatcher error");
             }
         }
     });

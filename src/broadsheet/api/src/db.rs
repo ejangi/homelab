@@ -2,10 +2,16 @@ use anyhow::Context;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use tracing::info;
 
-const MIGRATIONS: &[(&str, &str)] = &[(
-    "001_initial_schema",
-    include_str!("../migrations/001_initial_schema.sql"),
-)];
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "001_initial_schema",
+        include_str!("../migrations/001_initial_schema.sql"),
+    ),
+    (
+        "002_breaking_alerts",
+        include_str!("../migrations/002_breaking_alerts.sql"),
+    ),
+];
 
 pub async fn connect_and_migrate(database_url: &str) -> anyhow::Result<PgPool> {
     let pool = PgPoolOptions::new()

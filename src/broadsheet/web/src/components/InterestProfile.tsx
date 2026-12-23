@@ -1,14 +1,23 @@
 import { startRegistration } from "@simplewebauthn/browser";
 import {
+  Bell,
   KeyRound,
   Plus,
   RotateCcw,
   Save,
+  Send,
   Trash2,
   X,
 } from "lucide-react";
 import React, { useEffect, useState } from "react";
-import { api, type AffinityDto, type ProfileMemoryResponse } from "../api/client";
+import {
+  api,
+  formatRelativeTime,
+  type AffinityDto,
+  type AlertDeliveryDto,
+  type NotificationPrefsDto,
+  type ProfileMemoryResponse,
+} from "../api/client";
 import { FeedbackButtons } from "./FeedbackButtons";
 import type { ReaderPrefs } from "./ReaderModal";
 
@@ -100,19 +109,73 @@ export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPr
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefsDto | null>(null);
+  const [notifEnabled, setNotifEnabled] = useState(false);
+  const [notifLocations, setNotifLocations] = useState<string[]>([]);
+  const [notifWatchTopics, setNotifWatchTopics] = useState<string[]>([]);
+  const [notifMutedTopics, setNotifMutedTopics] = useState<string[]>([]);
+  const [notifIncludeInteresting, setNotifIncludeInteresting] = useState(true);
+  const [alertHistory, setAlertHistory] = useState<AlertDeliveryDto[]>([]);
+  const [savingNotifs, setSavingNotifs] = useState(false);
+  const [testingNotif, setTestingNotif] = useState(false);
+
   const load = async () => {
-    const data = await api.getMemory();
+    const [data, prefs, history] = await Promise.all([
+      api.getMemory(),
+      api.getNotificationPrefs().catch(() => null),
+      api.getAlertHistory().catch(() => []),
+    ]);
     setMemory(data);
     const d = data.dossier || {};
     setCoreInterests(Array.isArray(d.core_interests) ? d.core_interests.map(String) : []);
     setPreferredAngles(Array.isArray(d.preferred_angles) ? d.preferred_angles.map(String) : []);
     setTurnOffs(Array.isArray(d.turn_offs) ? d.turn_offs.map(String) : []);
     setEditorialNote(typeof d.editorial_note === "string" ? d.editorial_note : "");
+    if (prefs) {
+      setNotifPrefs(prefs);
+      setNotifEnabled(prefs.enabled);
+      setNotifLocations(prefs.locations || []);
+      setNotifWatchTopics(prefs.watch_topics || []);
+      setNotifMutedTopics(prefs.muted_topics || []);
+      setNotifIncludeInteresting(prefs.include_interesting);
+    }
+    setAlertHistory(history || []);
   };
 
   useEffect(() => {
     load().catch(() => {});
   }, []);
+
+  const handleSaveNotifs = async () => {
+    setSavingNotifs(true);
+    try {
+      const updated = await api.updateNotificationPrefs({
+        enabled: notifEnabled,
+        locations: notifLocations,
+        watch_topics: notifWatchTopics,
+        muted_topics: notifMutedTopics,
+        include_interesting: notifIncludeInteresting,
+      });
+      setNotifPrefs(updated);
+      setStatus("Saved breaking & interest alert settings.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Failed to save alert settings");
+    } finally {
+      setSavingNotifs(false);
+    }
+  };
+
+  const handleSendTestAlert = async () => {
+    setTestingNotif(true);
+    try {
+      await api.sendTestAlert();
+      setStatus("Sent test alert to n8n → Matrix.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Failed to send test alert");
+    } finally {
+      setTestingNotif(false);
+    }
+  };
 
   const handleSaveDossier = async () => {
     setSaving(true);
@@ -304,6 +367,124 @@ export const InterestProfile: React.FC<Props> = ({ readerPrefs, onChangeReaderPr
             </blockquote>
           </div>
         </div>
+      </section>
+
+      {/* 1.5 Breaking & Interest Alerts */}
+      <section className="settings-card">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          <h2 className="settings-card-title" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Bell size={18} /> Breaking &amp; Interest Alerts
+          </h2>
+          <span
+            className="badge"
+            style={{
+              color: notifPrefs?.webhook_configured ? "var(--positive)" : "var(--text-muted)",
+            }}
+          >
+            {notifPrefs?.webhook_configured ? "n8n Webhook Connected" : "Webhook Not Configured"}
+          </span>
+        </div>
+        <p className="settings-card-desc">
+          Gemma 4 evaluates newly classified breaking and high-interest stories against your
+          location and alert rules, then pushes approved alerts straight to n8n and Matrix.
+        </p>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 18 }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 600, fontSize: "0.9rem" }}>
+            <input
+              type="checkbox"
+              checked={notifEnabled}
+              onChange={(e) => setNotifEnabled(e.target.checked)}
+            />
+            Enable breaking &amp; high-interest Matrix alerts
+          </label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: "0.86rem", color: "var(--text-muted)" }}>
+            <input
+              type="checkbox"
+              checked={notifIncludeInteresting}
+              onChange={(e) => setNotifIncludeInteresting(e.target.checked)}
+            />
+            Also alert on standout high-interest picks (not just breaking news)
+          </label>
+        </div>
+
+        <TagEditor
+          label="Home Locations (Local Breaking)"
+          hint="Cities, regions, or countries where urgent local news should trigger an alert."
+          placeholder="e.g. Brisbane, South East Queensland, Queensland, Australia"
+          items={notifLocations}
+          onChange={setNotifLocations}
+        />
+
+        <TagEditor
+          label="Alert Watch Topics"
+          hint="Specific beats or phrases you want interrupted for (matched semantically and literally)."
+          placeholder="e.g. Brisbane infrastructure, Cybersecurity, Formula 1"
+          items={notifWatchTopics}
+          onChange={setNotifWatchTopics}
+        />
+
+        <TagEditor
+          label="Muted Alert Topics"
+          hint="Subjects that should never trigger push alerts (even if you sometimes read them)."
+          placeholder="e.g. Sports transfer rumours, Celebrity gossip, Opinion"
+          items={notifMutedTopics}
+          onChange={setNotifMutedTopics}
+        />
+
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: alertHistory.length > 0 ? 18 : 0 }}>
+          <button className="btn btn-primary" onClick={handleSaveNotifs} disabled={savingNotifs}>
+            <Save size={14} /> {savingNotifs ? "Saving…" : "Save Alert Settings"}
+          </button>
+          <button
+            className="btn"
+            onClick={handleSendTestAlert}
+            disabled={testingNotif || !notifPrefs?.webhook_configured}
+            title={
+              notifPrefs?.webhook_configured
+                ? "Send a test alert through n8n to Matrix"
+                : "Configure BROADSHEET_ALERT_WEBHOOK_URL first"
+            }
+          >
+            <Send size={14} /> {testingNotif ? "Sending…" : "Send Test Alert"}
+          </button>
+        </div>
+
+        {alertHistory.length > 0 && (
+          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+            <div style={{ fontWeight: 600, fontSize: "0.86rem", marginBottom: 8 }}>
+              Recent Alert History ({alertHistory.length})
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {alertHistory.slice(0, 10).map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    padding: "8px 10px",
+                    border: "1px solid var(--border)",
+                    borderRadius: 8,
+                    fontSize: "0.84rem",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                    <a
+                      href={`/news/?article=${encodeURIComponent(item.article_id)}`}
+                      style={{ fontWeight: 600, color: "inherit", textDecoration: "none" }}
+                    >
+                      {item.article_title}
+                    </a>
+                    <span className="badge">
+                      {item.tier} · {item.status} · {formatRelativeTime(item.created_at)}
+                    </span>
+                  </div>
+                  <div style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginTop: 3 }}>
+                    {item.feed_title} — {item.reason}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 2. Editorial Taste Dossier */}

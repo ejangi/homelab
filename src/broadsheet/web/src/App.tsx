@@ -1294,6 +1294,28 @@ export const App: React.FC = () => {
                             onThumbsDown={() => boostFeed(-2)}
                           />
                           <div className="channel-actions-right">
+                            <select
+                              className="btn channel-action-btn"
+                              aria-label={`Polling priority for ${feedTitle}`}
+                              title="Polling priority"
+                              value={
+                                f.poll_interval_minutes <= 10
+                                  ? 5
+                                  : f.poll_interval_minutes >= 90
+                                    ? 120
+                                    : 30
+                              }
+                              onChange={async (e) => {
+                                const mins = Number(e.target.value);
+                                await api.updateFeed(f.feed_id, { poll_interval_minutes: mins });
+                                loadCurrentView().catch(() => {});
+                              }}
+                              style={{ paddingRight: 8 }}
+                            >
+                              <option value={5}>High Priority (5m)</option>
+                              <option value={30}>Standard (30m)</option>
+                              <option value={120}>Relaxed (2h)</option>
+                            </select>
                             <button
                               type="button"
                               className="btn channel-action-btn"

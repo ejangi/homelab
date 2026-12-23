@@ -1,6 +1,6 @@
 use utoipa::OpenApi;
 
-use crate::{articles, auth, composer, feeds, memory, models, sync};
+use crate::{alerts, articles, auth, composer, feeds, memory, models, sync};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -33,6 +33,10 @@ use crate::{articles, auth, composer, feeds, memory, models, sync};
         sync::ingest_sync_events,
         memory::get_profile_memory,
         memory::update_profile_dossier,
+        alerts::get_notification_prefs,
+        alerts::update_notification_prefs,
+        alerts::list_alert_history,
+        alerts::send_test_alert,
     ),
     components(schemas(
         models::UserInfo,
@@ -61,6 +65,9 @@ use crate::{articles, auth, composer, feeds, memory, models, sync};
         models::SyncArticleDto,
         models::DeltaSyncResponse,
         models::AffinityDto,
+        models::NotificationPrefsDto,
+        models::UpdateNotificationPrefsRequest,
+        models::AlertDeliveryDto,
         models::TasteDossier,
         models::ProfileMemoryResponse,
         models::UpdateDossierRequest,

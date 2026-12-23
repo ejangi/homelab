@@ -30,10 +30,22 @@ Optional in `.env`:
 - `BROADSHEET_LM_STUDIO_API_KEY` (default `lm-studio`)
 - `BROADSHEET_LM_STUDIO_MODEL` (default `gemma-4-26b-a4b-it`)
 - `BROADSHEET_LM_STUDIO_TTL_SECONDS` (default `3600`)
+- `BROADSHEET_ALERT_WEBHOOK_URL` (e.g. `http://n8n:5678/webhook/broadsheet-alerts` for breaking & high-interest alerts)
+- `BROADSHEET_ALERT_WEBHOOK_SECRET` (shared secret sent in `X-Broadsheet-Webhook-Secret`)
 - `BROADSHEET_IOS_APP_ID`
 - `BROADSHEET_ANDROID_PACKAGE_NAME`
 - `BROADSHEET_ANDROID_APK_KEY_HASH`
 - `BROADSHEET_ANDROID_SHA256_CERT_FINGERPRINT`
+
+## Breaking & High-Interest Alerts (n8n → Matrix)
+
+Broadsheet can push breaking news, local alerts (e.g., Brisbane / Queensland), and standout high-interest picks directly to n8n and Matrix:
+
+1. **Stage 2 Gemma classification** extracts `locations` and `urgency` (`immediate` | `today` | `evergreen`) alongside `importance_score`, `story_type`, and `brass_tacks`.
+2. **Per-user alert preferences** (`broadsheet_user_notification_prefs`, configured in **Profile → Breaking & Interest Alerts**) store home locations, semantic + literal watch topics, muted alert topics, and whether to include high-interest picks.
+3. **Gemma Alert Gatekeeper & Outbox:** Freshly classified articles (`<= 6h` old, non-clickbait) that match a user's candidate lanes are vetted by a dedicated Gemma gatekeeper call, deduplicated per user by `cluster_id` (or `article_id`), and persisted in `broadsheet_alert_deliveries`.
+4. **Direct internal webhook:** `broadsheet-api` POSTs pending deliveries to `BROADSHEET_ALERT_WEBHOOK_URL` (`http://n8n:5678/webhook/broadsheet-alerts`) with `X-Broadsheet-Webhook-Secret`. The checked-in n8n workflow ([n8n-broadsheet-alerts-workflow.json](../src/broadsheet/n8n-broadsheet-alerts-workflow.json)) validates the secret, formats Markdown with `Australia/Brisbane` timestamps and `brass_tacks` bullets, and calls the reusable **Matrix Sender** workflow with a deterministic `request_id`.
+5. **Channel Polling Priority:** Channels expose `poll_interval_minutes` (`5m` High Priority / `30m` Standard / `120m` Relaxed) so breaking-news feeds can be polled frequently using conditional `ETag`/`If-Modified-Since` requests.
 
 ## Onboarding & Passkey Registration
 

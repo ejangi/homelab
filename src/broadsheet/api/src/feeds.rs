@@ -115,6 +115,7 @@ pub async fn fetch_user_subscriptions(
             f.description,
             us.folder,
             us.is_muted,
+            f.poll_interval_minutes,
             f.status::text AS status,
             f.shim_id,
             f.logo_path,
@@ -153,6 +154,7 @@ pub async fn fetch_user_subscriptions(
             description: r.get("description"),
             folder: r.get("folder"),
             is_muted: r.get("is_muted"),
+            poll_interval_minutes: r.get("poll_interval_minutes"),
             status: r.get("status"),
             shim_id: r.get("shim_id"),
             logo_url: media_url_from_path(r.get("logo_path")),
@@ -356,6 +358,15 @@ pub async fn update_feed(
 
     if updated.rows_affected() == 0 {
         return Err(AppError::NotFound("Feed subscription not found".to_string()));
+    }
+
+    if let Some(mins) = req.poll_interval_minutes {
+        let clamped = mins.clamp(5, 1440);
+        sqlx::query("UPDATE broadsheet_feeds SET poll_interval_minutes = $1 WHERE id = $2")
+            .bind(clamped)
+            .bind(feed_id)
+            .execute(&state.pool)
+            .await?;
     }
 
     if let Some(ref color) = req.brand_color_hex {
