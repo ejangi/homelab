@@ -1,0 +1,499 @@
+{
+  "name": "Tailscale certificate & protocol alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */6 * * *"
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-1111-4a2b-8c3d-100000000001",
+      "name": "Every 6 hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1180,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "a1b2c3d4-2222-4a2b-8c3d-100000000002",
+      "name": "Run on demand",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1180,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://tailscale.com/changelog/index.xml",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-3333-4a2b-8c3d-100000000003",
+      "name": "Fetch Tailscale Changelog RSS",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [
+        -900,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://tailscale.com/blog/index.xml",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-4444-4a2b-8c3d-100000000004",
+      "name": "Fetch Tailscale Blog RSS",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [
+        -900,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://tailscale.com/security-bulletins/index.xml",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-5555-4a2b-8c3d-100000000005",
+      "name": "Fetch Tailscale Security Bulletins RSS",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [
+        -900,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 3
+      },
+      "id": "a1b2c3d4-6666-4a2b-8c3d-100000000006",
+      "name": "Combine Tailscale feeds",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        -640,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const FILTER_PATTERN = /\\b(tailscale\\s+cert|certificates?|x\\.?509|acme|let['’]?s\\s+encrypt|m?tls(?:\\s*1\\.[23])?|post[-\\s]?quantum|pqc|quantum[-\\s](?:safe|resistant|cryptography)|ml[-\\s]?(?:kem|dsa)(?:-\\d+)?|x25519mlkem768|cipher\\s*suites?|key\\s+exchange|merkle\\s+tree\\s+cert(?:ificate)?s?|(?:root|intermediate)\\s+ca|ca\\s+bundle|ocsp)\\b/gi;\n\nfunction decodeEntities(value) {\n  const named = { amp: '&', apos: \"'\", gt: '>', lt: '<', nbsp: ' ', quot: '\"', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”' };\n  return value.replace(/&(#x[0-9a-f]+|#\\d+|[a-z]+);/gi, (entity, reference) => {\n    const lower = reference.toLowerCase();\n    if (lower[0] !== '#') return named[lower] ?? entity;\n    const codePoint = lower.startsWith('#x') ? Number.parseInt(lower.slice(2), 16) : Number.parseInt(lower.slice(1), 10);\n    try { return String.fromCodePoint(codePoint); } catch { return entity; }\n  });\n}\n\nfunction normalizeHtml(value) {\n  const text = String(value ?? '');\n  return !/<[a-z]/i.test(text) && /&lt;[a-z]/i.test(text) ? decodeEntities(text) : text;\n}\n\nfunction toPlainText(value) {\n  return decodeEntities(\n    normalizeHtml(value)\n      .replace(/<script[\\s\\S]*?<\\/script>|<style[\\s\\S]*?<\\/style>/gi, '')\n      .replace(/<[^>]+>/g, ' ')\n      .replace(/\\s+/g, ' ')\n      .trim(),\n  );\n}\n\nfunction escapeMarkdown(value) {\n  return String(value ?? '').replace(/([\\\\`*_{}[\\]<>])/g, '\\\\$1');\n}\n\nfunction compact(value, maxLength) {\n  const normalized = String(value ?? '').replace(/\\s+/g, ' ').trim();\n  return normalized.length <= maxLength ? normalized : `${normalized.slice(0, maxLength - 1).trimEnd()}…`;\n}\n\nfunction linkTarget(url) {\n  return String(url ?? '').replace(/\\s/g, '%20').replace(/\\(/g, '%28').replace(/\\)/g, '%29');\n}\n\nfunction requestIdFor(value) {\n  let hash = 5381;\n  for (const character of value) hash = ((hash << 5) + hash) ^ character.charCodeAt(0);\n  return `tailscale-cert-${(hash >>> 0).toString(36)}`;\n}\n\nfunction formatBrisbaneDate(isoValue) {\n  if (!isoValue) return '';\n  const date = new Date(isoValue);\n  if (Number.isNaN(date.getTime())) return '';\n  return new Intl.DateTimeFormat('en-AU', {\n    timeZone: 'Australia/Brisbane',\n    day: 'numeric',\n    month: 'short',\n    year: 'numeric',\n    hour: 'numeric',\n    minute: '2-digit',\n    hour12: true,\n    timeZoneName: 'short',\n  }).format(date);\n}\n\nfunction detectSource(itemUrl, itemId) {\n  const ref = `${itemUrl} ${itemId}`.toLowerCase();\n  if (ref.includes('/security-bulletins')) return { label: 'Security Bulletin', emoji: '🛡️' };\n  if (ref.includes('/blog')) return { label: 'Blog', emoji: '📝' };\n  if (ref.includes('/changelog') || ref.includes('changelog:')) return { label: 'Changelog', emoji: '🔐' };\n  return { label: 'Tailscale', emoji: '🔐' };\n}\n\nfunction findMatchedTerms(text) {\n  const terms = new Set();\n  for (const match of String(text ?? '').matchAll(FILTER_PATTERN)) {\n    terms.add(match[0].toLowerCase().replace(/\\s+/g, ' ').trim());\n  }\n  return [...terms].sort();\n}\n\nfunction extractRelevantSummary(rawHtml, fallbackPlain) {\n  const html = normalizeHtml(rawHtml);\n  const matchingBullets = [];\n  for (const match of html.matchAll(/<li\\b[^>]*>([\\s\\S]*?)<\\/li>/gi)) {\n    const text = toPlainText(match[1]);\n    if (!text) continue;\n    if (findMatchedTerms(text).length > 0) {\n      matchingBullets.push(`• ${compact(text, 280)}`);\n      if (matchingBullets.length >= 3) break;\n    }\n  }\n  if (matchingBullets.length > 0) {\n    return matchingBullets.join('\\n');\n  }\n\n  const matchingParagraphs = [];\n  for (const match of html.matchAll(/<p\\b[^>]*>([\\s\\S]*?)<\\/p>/gi)) {\n    const text = toPlainText(match[1]);\n    if (!text) continue;\n    if (findMatchedTerms(text).length > 0) {\n      matchingParagraphs.push(compact(text, 320));\n      if (matchingParagraphs.length >= 2) break;\n    }\n  }\n  if (matchingParagraphs.length > 0) {\n    return matchingParagraphs.join('\\n\\n');\n  }\n\n  return compact(fallbackPlain, 600);\n}\n\nconst byId = new Map();\n\nfor (const item of $input.all()) {\n  const entry = item.json;\n  const itemUrl = String(entry.link ?? '').trim();\n  const rawGuid = typeof entry.guid === 'string' ? entry.guid : (typeof entry.guid?._ === 'string' ? entry.guid._ : '');\n  const itemId = (rawGuid || itemUrl).trim();\n  const title = toPlainText(entry.title ?? '');\n  if (!itemId || !title || !itemUrl) continue;\n\n  // Skip Kubernetes-operator-only changelog releases to avoid unrelated K8s noise.\n  if (/^Tailscale Kubernetes Operator\\b/i.test(title)) continue;\n\n  const rawHtml = String(entry.content ?? entry.description ?? entry.contentSnippet ?? '');\n  const plainBody = toPlainText(rawHtml || entry.contentSnippet || '');\n  const matchedTerms = findMatchedTerms(`${title}\\n${plainBody}`);\n  if (matchedTerms.length === 0) continue;\n\n  const published = new Date(entry.isoDate ?? entry.pubDate ?? '');\n  const publishedAt = Number.isNaN(published.valueOf()) ? null : published.toISOString();\n  const source = detectSource(itemUrl, itemId);\n  const summary = extractRelevantSummary(rawHtml, plainBody);\n\n  if (byId.has(itemId)) continue;\n\n  const formattedDate = formatBrisbaneDate(publishedAt);\n  const messageLines = [\n    `${source.emoji} **Tailscale ${source.label}: [${escapeMarkdown(title)}](${linkTarget(itemUrl)})**`,\n  ];\n  if (formattedDate) {\n    messageLines.push(`Published: ${escapeMarkdown(formattedDate)}`);\n  }\n  messageLines.push(`Topics: ${matchedTerms.map((term) => `\\`${term}\\``).join(', ')}`);\n  if (summary) {\n    messageLines.push('', escapeMarkdown(summary));\n  }\n\n  byId.set(itemId, {\n    item_id: itemId,\n    source: source.label,\n    title,\n    matched_terms: matchedTerms.join(', '),\n    summary,\n    item_url: itemUrl,\n    published_at: publishedAt,\n    first_seen_at: new Date().toISOString(),\n    matrix_request_id: requestIdFor(itemId),\n    message: messageLines.join('\\n'),\n  });\n}\n\n// Deliver oldest first so Matrix shows updates in chronological order.\nreturn [...byId.values()]\n  .sort((a, b) => String(a.published_at ?? '').localeCompare(String(b.published_at ?? '')))\n  .map((record) => ({ json: record }));"
+      },
+      "id": "a1b2c3d4-7777-4a2b-8c3d-100000000007",
+      "name": "Filter Tailscale cert & protocol updates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "value": "MIwZIz3OM31FJsRi",
+          "mode": "list",
+          "cachedResultName": "Tailscale Cert Protocol Updates"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "item_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.item_id }}"
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-8888-4a2b-8c3d-100000000008",
+      "name": "Only new Tailscale cert updates",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -140,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "wv07Z6jDBKWlgksk",
+          "mode": "list",
+          "cachedResultName": "Matrix Sender"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "message": "={{ $json.message }}",
+            "format": "markdown",
+            "encrypted": true,
+            "request_id": "={{ $json.matrix_request_id }}"
+          },
+          "schema": [
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "room_id",
+              "displayName": "room_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "format",
+              "displayName": "format",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "encrypted",
+              "displayName": "encrypted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "image_url",
+              "displayName": "image_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "image_alt",
+              "displayName": "image_alt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "a1b2c3d4-9999-4a2b-8c3d-100000000009",
+      "name": "Send Matrix notification",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        120,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const update = $('Filter Tailscale cert & protocol updates').item.json;\nreturn {\n  json: {\n    item_id: update.item_id,\n    source: update.source,\n    title: update.title,\n    matched_terms: update.matched_terms,\n    summary: update.summary,\n    item_url: update.item_url,\n    published_at: update.published_at,\n    first_seen_at: update.first_seen_at,\n    matrix_event_id: $json.event_id ?? null,\n  },\n};"
+      },
+      "id": "a1b2c3d4-aaaa-4a2b-8c3d-100000000010",
+      "name": "Prepare seen Tailscale update record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "MIwZIz3OM31FJsRi",
+          "mode": "list",
+          "cachedResultName": "Tailscale Cert Protocol Updates"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": [
+            {
+              "id": "qiFNwql7BRUsGH0e",
+              "displayName": "item_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "A4ylaB1Nxs9P4O5K",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "d9TO6Q4uU3cfgATY",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "J7W6hk46oSSfxPcW",
+              "displayName": "matched_terms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "EIhkkzVngGWsbdqF",
+              "displayName": "summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "gOeve9OFDqZsGWuf",
+              "displayName": "item_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SoJOSv1o15hUywd5",
+              "displayName": "published_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "wh3jegBuFBdIoyEf",
+              "displayName": "first_seen_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "hD7QJ9tvNtFg2M8k",
+              "displayName": "matrix_event_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-bbbb-4a2b-8c3d-100000000011",
+      "name": "Record seen Tailscale update",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        640,
+        40
+      ]
+    }
+  ],
+  "connections": {
+    "Every 6 hours": {
+      "main": [
+        [
+          {
+            "node": "Fetch Tailscale Changelog RSS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Tailscale Blog RSS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Tailscale Security Bulletins RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run on demand": {
+      "main": [
+        [
+          {
+            "node": "Fetch Tailscale Changelog RSS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Tailscale Blog RSS",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Tailscale Security Bulletins RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Tailscale Changelog RSS": {
+      "main": [
+        [
+          {
+            "node": "Combine Tailscale feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Tailscale Blog RSS": {
+      "main": [
+        [
+          {
+            "node": "Combine Tailscale feeds",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Fetch Tailscale Security Bulletins RSS": {
+      "main": [
+        [
+          {
+            "node": "Combine Tailscale feeds",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Combine Tailscale feeds": {
+      "main": [
+        [
+          {
+            "node": "Filter Tailscale cert & protocol updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Tailscale cert & protocol updates": {
+      "main": [
+        [
+          {
+            "node": "Only new Tailscale cert updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new Tailscale cert updates": {
+      "main": [
+        [
+          {
+            "node": "Send Matrix notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Matrix notification": {
+      "main": [
+        [
+          {
+            "node": "Prepare seen Tailscale update record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare seen Tailscale update record": {
+      "main": [
+        [
+          {
+            "node": "Record seen Tailscale update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Australia/Brisbane",
+    "errorWorkflow": "fOszDr3Us7EmONPm"
+  }
+}
