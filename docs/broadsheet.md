@@ -66,6 +66,7 @@ Drop a new `SiteShim` module into [src/broadsheet/extractor/src/shims/](../src/b
 
 - `puma-mclaren`: PUMA AU catalogue (`au.puma.com`) modeled on the PUMA McLaren Racing workflow.
 - `theiconic-catalog`: THE ICONIC catalogue (`www.theiconic.com.au`) modeled on the Browserless adidas bags scraper.
+- `nike-catalog`: Nike catalogue (`www.nike.com/*/w*`) supporting any category, regional storefront, search, or sort query (e.g. `?sortBy=newest`) plus optional `bs_*` filters (`bs_match`, `bs_exclude`, `bs_on_sale`, `bs_min_price`, `bs_max_price`, `bs_badge`, `bs_colorways`, `bs_pages`).
 - `js-article-list`: Generic client-side rendered `<article>` / `[data-broadsheet-article]` Playwright reference shim.
 
 Rebuild only the extractor when adding a shim:
