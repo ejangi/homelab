@@ -37,6 +37,42 @@ Optional in `.env`:
 - `BROADSHEET_ANDROID_APK_KEY_HASH`
 - `BROADSHEET_ANDROID_SHA256_CERT_FINGERPRINT`
 
+## Host LM Studio Setup (Headless Daemon & Boot Service)
+
+Broadsheet's Stage 2 AI pipeline calls the host LM Studio server at `http://host.docker.internal:1234/v1` (bound to `0.0.0.0:1234` so containers on `n8n_backend` can reach it).
+
+To ensure the API server comes up automatically on reboot—even before a graphical desktop session starts—install LM Studio's official headless daemon (**`llmster`**) and enable the checked-in user systemd unit ([systemd/lmstudio-server.service](../systemd/lmstudio-server.service)). Without `llmster` (`~/.lmstudio/.internal/llmster-install-location.json`), `lms daemon up` falls back to launching the Electron desktop AppImage, which fails at boot when no X11/Wayland display is available.
+
+1. **Ensure `libatomic1` is installed** (required by `llmster` on Debian):
+   ```bash
+   sudo apt-get update && sudo apt-get install -y libatomic1
+   ```
+
+2. **Install `llmster` (headless daemon)** — prepend `/usr/sbin:/sbin` to `PATH` on Debian so the installer can find `ldconfig`:
+   ```bash
+   curl -fsSL https://lmstudio.ai/install.sh | PATH="/usr/sbin:/sbin:$PATH" LMS_NO_MODIFY_PATH=1 sh
+   ```
+
+3. **Download the configured model** (matches `BROADSHEET_LM_STUDIO_MODEL`, default `gemma-4-26b-a4b-it`):
+   ```bash
+   ~/.lmstudio/bin/lms get gemma-4-26b-a4b-it
+   ```
+
+4. **Install and enable the systemd user service with lingering** (update `HOME` / user paths in [systemd/lmstudio-server.service](../systemd/lmstudio-server.service) if reinstalling under a different username):
+   ```bash
+   mkdir -p ~/.config/systemd/user
+   ln -sf "$(pwd)/systemd/lmstudio-server.service" ~/.config/systemd/user/lmstudio-server.service
+   loginctl enable-linger "$USER"
+   systemctl --user daemon-reload
+   systemctl --user enable --now lmstudio-server.service
+   ```
+
+5. **Verify host status and container connectivity:**
+   ```bash
+   ~/.lmstudio/bin/lms status
+   docker exec n8n_broadsheet_api curl -fsS http://host.docker.internal:1234/v1/models
+   ```
+
 ## Breaking & High-Interest Alerts (n8n → Matrix)
 
 Broadsheet can push breaking news, local alerts (e.g., Brisbane / Queensland), and standout high-interest picks directly to n8n and Matrix:

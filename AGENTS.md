@@ -98,6 +98,12 @@ platform under `src/broadsheet/` (`api/`, `extractor/`, `web/`), served at
   from `src/postgres/Dockerfile`). Never use `_sqlx_migrations` for Broadsheet.
 - **Secrets:** `BROADSHEET_SESSION_SECRET` (and optional LM Studio / mobile
   WebAuthn settings) belong only in the local `.env`.
+- **Host LM Studio (`llmster`):** Stage 2 AI classification calls the host LM
+  Studio server at `http://host.docker.internal:1234/v1`. On reinstall, install
+  LM Studio's headless `llmster` daemon (not just the desktop AppImage, which
+  fails on headless boot without a display), enable `loginctl enable-linger`,
+  and link/enable `systemd/lmstudio-server.service`. See
+  [Broadsheet](docs/broadsheet.md#host-lm-studio-setup-headless-daemon--boot-service).
 - **Rate-limiting & multi-user sharing:** Feeds are shared across users via
   `broadsheet_feeds` + `broadsheet_user_subscriptions` so each feed is polled
   once. Article extraction runs through the horizontal per-domain queue
