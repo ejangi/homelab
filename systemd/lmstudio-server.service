@@ -2,10 +2,17 @@
 Description=LM Studio headless daemon and local API server for Broadsheet
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Environment=HOME=/home/ejangi
+Environment=PATH=/home/ejangi/.lmstudio/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+TimeoutStartSec=90
+Restart=on-failure
+RestartSec=10
 ExecStart=/bin/sh -c '/home/ejangi/.lmstudio/bin/lms daemon up && /home/ejangi/.lmstudio/bin/lms server start --bind 0.0.0.0 --port 1234'
 ExecStop=/home/ejangi/.lmstudio/bin/lms server stop
 
